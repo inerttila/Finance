@@ -1383,6 +1383,8 @@ export default function App() {
           <MonthPulse
             data={data}
             remaining={effectiveRemaining}
+            spentExtra={savingsFlow.monthIn - savingsFlow.monthOut}
+            savingsEntries={savingsEntries}
             prefs={pulsePrefs}
           />
           {data.insights.length > 0 && (
@@ -3007,6 +3009,7 @@ function MonthPulse({
   data,
   remaining,
   spentExtra = 0,
+  savingsEntries = [],
   prefs = DEFAULT_PULSE_PREFS,
 }) {
   const fixedSpent = data.transactions.reduce(
@@ -3021,6 +3024,8 @@ function MonthPulse({
     data.spent - fixedSpent + spentExtra,
     left,
     data.transactions,
+    todayIso(),
+    savingsEntries,
   );
   const previous = [...(data.monthList || [])]
     .filter((item) => item.month < data.month)

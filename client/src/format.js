@@ -50,7 +50,15 @@ export function daysInMonth(key) {
   return Number(monthDayBounds(key).max.slice(-2));
 }
 
-export function monthPace(monthKey, income, spent, remaining, transactions, today = todayIso()) {
+export function monthPace(
+  monthKey,
+  income,
+  spent,
+  remaining,
+  transactions,
+  today = todayIso(),
+  savings = [],
+) {
   const length = daysInMonth(monthKey);
   const todayMonth = today.slice(0, 7);
   let elapsed = 0;
@@ -68,14 +76,24 @@ export function monthPace(monthKey, income, spent, remaining, transactions, toda
     byDay.set(tx.spentOn, (byDay.get(tx.spentOn) || 0) + tx.amount);
   }
 
+  const savingsByDay = new Map();
+  for (const entry of savings || []) {
+    const date = String(entry.date || "");
+    if (!date.startsWith(monthKey)) continue;
+    const amount = Number(entry.amount) || 0;
+    const delta = entry.direction === "out" ? -amount : amount;
+    savingsByDay.set(date, (savingsByDay.get(date) || 0) + delta);
+  }
+
   const plotUntil = elapsed === 0 ? 0 : elapsed;
   let left = income;
   const points = [];
   for (let day = 1; day <= plotUntil; day += 1) {
     const iso = `${monthKey}-${String(day).padStart(2, "0")}`;
     const daySpent = byDay.get(iso) || 0;
-    left -= daySpent;
-    points.push({ day, spent: daySpent, left });
+    const daySavings = savingsByDay.get(iso) || 0;
+    left -= daySpent + daySavings;
+    points.push({ day, spent: daySpent + daySavings, left });
   }
 
   const avg = elapsed > 0 ? spent / elapsed : 0;
