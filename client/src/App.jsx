@@ -3,6 +3,7 @@ import { useHexclaveApp } from "@hexclave/react";
 import {
   createCategory,
   createFixedTemplate,
+  createSavingsTransfer,
   createTransaction,
   createUser,
   deleteCategory,
@@ -13,6 +14,7 @@ import {
   getCategoryDefaults,
   getSession,
   getStoredUserId,
+  importSavings,
   openNextMonth,
   renameCategory,
   saveIncome,
@@ -280,7 +282,7 @@ function normalizeSavingsEntry(entry) {
   };
 }
 
-function readSavingsEntries(userId) {
+function readLocalSavingsEntries(userId) {
   try {
     const raw = localStorage.getItem(savingsKey(userId));
     if (raw) {
@@ -295,8 +297,13 @@ function readSavingsEntries(userId) {
   return [];
 }
 
-function writeSavingsEntries(userId, entries) {
-  localStorage.setItem(savingsKey(userId), JSON.stringify(entries));
+function clearLocalSavingsEntries(userId) {
+  try {
+    localStorage.removeItem(savingsKey(userId));
+    localStorage.setItem(`finance-savings-migrated:${userId || "anon"}`, "1");
+  } catch {
+    /* ignore */
+  }
 }
 
 function savingsBalance(entries) {
@@ -316,41 +323,6 @@ function savingsMonthFlow(entries, month) {
     else monthIn += amount;
   }
   return { monthIn, monthOut };
-}
-
-function addSavingsTransfer(
-  userId,
-  amount,
-  date,
-  direction,
-  accountLeft = Infinity,
-) {
-  const entries = readSavingsEntries(userId);
-  const balance = savingsBalance(entries);
-  if (!Number.isInteger(amount) || amount <= 0) {
-    throw new Error("Enter a savings amount greater than zero.");
-  }
-  if (direction === "out" && amount > balance) {
-    throw new Error("Not enough in savings.");
-  }
-  if (direction !== "out" && amount > accountLeft) {
-    throw new Error(
-      accountLeft <= 0
-        ? "Nothing left on the account to move into savings."
-        : `You only have ${lek(accountLeft)} left on the account.`,
-    );
-  }
-  const next = [
-    ...entries,
-    normalizeSavingsEntry({
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      amount,
-      date,
-      direction: direction === "out" ? "out" : "in",
-    }),
-  ];
-  writeSavingsEntries(userId, next);
-  return next;
 }
 
 function PenIcon() {
@@ -607,7 +579,6 @@ export default function App() {
   const [welcomeName, setWelcomeName] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [bootReady, setBootReady] = useState(false);
-  const [savingsTick, setSavingsTick] = useState(0);
   const [appTab, setAppTab] = useState("home");
   const [heroPrefs, setHeroPrefs] = useState(() =>
     readHeroPrefs(getStoredUserId()),
@@ -897,9 +868,32 @@ export default function App() {
   }, [data, userId, data?.month, data?.site]);
 
   const savingsEntries = useMemo(
-    () => readSavingsEntries(userId),
-    [userId, savingsTick],
+    () => (data?.savings || []).map(normalizeSavingsEntry),
+    [data?.savings],
   );
+
+  useEffect(() => {
+    if (!userId || !data) return undefined;
+    let cancelled = false;
+    const local = readLocalSavingsEntries(userId);
+    if (!local.length) return undefined;
+    if ((data.savings || []).length > 0) {
+      clearLocalSavingsEntries(userId);
+      return undefined;
+    }
+    importSavings(local)
+      .then((payload) => {
+        if (cancelled) return;
+        clearLocalSavingsEntries(userId);
+        if (payload?.ledger) applyPayload(payload.ledger);
+      })
+      .catch(() => {
+        /* keep local copy if import fails; retry next load */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, data?.user?.id]);
 
   const savingsFlow = useMemo(
     () => savingsMonthFlow(savingsEntries, data?.month),
@@ -1619,6 +1613,7 @@ export default function App() {
             userId={userId}
             categories={data.categories}
             monthList={data.monthList || []}
+            savingsEntries={savingsEntries}
             onOpenMonth={(monthKey) => {
               showMonth(monthKey);
               setAppTab("expenses");
@@ -1645,7 +1640,7 @@ export default function App() {
             pulsePrefs={pulsePrefs}
             savingsEntries={savingsEntries}
             fixedTemplates={data.fixedTemplates || []}
-            onSavingsChange={() => setSavingsTick((value) => value + 1)}
+            onSavingsChange={applyPayload}
             onHeroPref={updateHeroPref}
             onPulsePref={updatePulsePref}
             onSaved={(payload) => {
@@ -1851,7 +1846,14 @@ function matchesSearchNeedle(haystack, needle, amount) {
   return amountText.includes(digits);
 }
 
-function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
+function SearchPanel({
+  userId,
+  categories,
+  monthList,
+  savingsEntries = [],
+  onOpenMonth,
+  onError,
+}) {
   const [draft, setDraft] = useState("");
   const [needle, setNeedle] = useState("");
   const [category, setCategory] = useState("");
@@ -1870,7 +1872,7 @@ function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
     for (const item of monthList || []) {
       if ((Number(item.spent) || 0) > 0) keys.add(item.month);
     }
-    for (const entry of readSavingsEntries(userId)) {
+    for (const entry of savingsEntries) {
       const key = String(entry.date || "").slice(0, 7);
       if (key) keys.add(key);
     }
@@ -1880,7 +1882,7 @@ function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
       }
     }
     return [...keys].sort((a, b) => b.localeCompare(a));
-  }, [monthList, userId]);
+  }, [monthList, userId, savingsEntries]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1908,7 +1910,7 @@ function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
         const lower = needle.toLowerCase();
         const savingsMatch = !category || category === SAVINGS_CATEGORY.slug;
         if (savingsMatch) {
-          for (const entry of readSavingsEntries(userId)) {
+          for (const entry of savingsEntries) {
             if (!inMonth(entry.date) || !inDay(entry.date)) continue;
             const title =
               entry.direction === "out" ? "From savings" : "To savings";
@@ -1953,7 +1955,7 @@ function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
         (!category && (monthFilter || dayFilter))
       ) {
         if (!category || category === SAVINGS_CATEGORY.slug) {
-          for (const entry of readSavingsEntries(userId)) {
+          for (const entry of savingsEntries) {
             if (!inMonth(entry.date) || !inDay(entry.date)) continue;
             if (category && category !== SAVINGS_CATEGORY.slug) continue;
             local.push({
@@ -2027,7 +2029,16 @@ function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
     return () => {
       cancelled = true;
     };
-  }, [needle, category, monthFilter, dayFilter, userId, monthList, onError]);
+  }, [
+    needle,
+    category,
+    monthFilter,
+    dayFilter,
+    userId,
+    monthList,
+    savingsEntries,
+    onError,
+  ]);
 
   const groups = useMemo(() => {
     const next = [];
@@ -2049,10 +2060,7 @@ function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
       name: item.name,
       color: item.color,
     }));
-    const savingsTotal = Math.max(
-      0,
-      savingsBalance(readSavingsEntries(userId)),
-    );
+    const savingsTotal = Math.max(0, savingsBalance(savingsEntries));
     if (savingsTotal > 0) {
       list.push({
         slug: SAVINGS_CATEGORY.slug,
@@ -2061,7 +2069,7 @@ function SearchPanel({ userId, categories, monthList, onOpenMonth, onError }) {
       });
     }
     return list;
-  }, [categories, userId]);
+  }, [categories, savingsEntries]);
 
   const active = Boolean(needle || category || monthFilter || dayFilter);
   const pendingQuery = draft.trim() !== needle;
@@ -5046,17 +5054,37 @@ function ConfigPanel({
     setFixedTemplates(fixedTemplatesProp || []);
   }, [fixedTemplatesProp]);
 
-  function onSavingsSubmit(event) {
+  async function onSavingsSubmit(event) {
     event.preventDefault();
     const amount = Number(String(savingsAmount).replace(/\s/g, ""));
     const direction = savingsSource === "savings" ? "out" : "in";
+    if (!Number.isInteger(amount) || amount <= 0) {
+      onError("Enter a savings amount greater than zero.");
+      return;
+    }
+    if (direction === "out" && amount > savingsTotal) {
+      onError("Not enough in savings.");
+      return;
+    }
+    if (direction !== "out" && amount > accountLeft) {
+      onError(
+        accountLeft <= 0
+          ? "Nothing left on the account to move into savings."
+          : `You only have ${lek(accountLeft)} left on the account.`,
+      );
+      return;
+    }
     setSavingsSaving(true);
     try {
-      addSavingsTransfer(userId, amount, savingsDate, direction, accountLeft);
+      const ledger = await createSavingsTransfer({
+        amount,
+        date: savingsDate,
+        direction,
+      });
       setSavingsAmount("");
       setSavingsOpen(false);
       setSavingsSource("account");
-      onSavingsChange?.();
+      onSavingsChange?.(ledger);
       onError("");
     } catch (err) {
       onError(err.message);

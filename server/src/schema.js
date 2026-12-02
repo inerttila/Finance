@@ -55,6 +55,18 @@ export async function ensureSchema(pool) {
       foreign key (user_id, category_slug) references categories(user_id, slug)
     );
 
+    create table if not exists savings_transfers (
+      id serial primary key,
+      user_id int not null references users(id) on delete cascade,
+      amount int not null check (amount > 0),
+      direction text not null check (direction in ('in', 'out')),
+      transferred_on date not null,
+      created_at timestamptz not null default now()
+    );
+
+    create index if not exists savings_transfers_user_idx
+      on savings_transfers (user_id, transferred_on desc, id desc);
+
     alter table transactions
       add column if not exists fixed_template_id int
       references fixed_templates(id) on delete set null;

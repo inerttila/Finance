@@ -156,6 +156,24 @@ export function openNextMonth(force = false) {
   });
 }
 
+export function listSavings() {
+  return request("/api/savings");
+}
+
+export function createSavingsTransfer(payload) {
+  return request("/api/savings", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function importSavings(entries) {
+  return request("/api/savings/import", {
+    method: "POST",
+    body: JSON.stringify({ entries }),
+  });
+}
+
 export function listFixedTemplates() {
   return request("/api/fixed-templates");
 }

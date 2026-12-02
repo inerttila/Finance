@@ -125,6 +125,73 @@ function mapFixedTemplate(row) {
   };
 }
 
+function mapSavingsTransfer(row) {
+  return {
+    id: row.id,
+    amount: row.amount,
+    direction: row.direction === "out" ? "out" : "in",
+    date: row.transferred_on,
+  };
+}
+
+async function listSavingsTransfers(userId) {
+  const { rows } = await pool.query(
+    `select id, amount, direction,
+            to_char(transferred_on, 'YYYY-MM-DD') as transferred_on
+     from savings_transfers
+     where user_id = $1
+     order by transferred_on desc, id desc`,
+    [userId],
+  );
+  return rows.map(mapSavingsTransfer);
+}
+
+function savingsBalanceFrom(entries) {
+  return entries.reduce((sum, entry) => {
+    const amount = Number(entry.amount) || 0;
+    return sum + (entry.direction === "out" ? -amount : amount);
+  }, 0);
+}
+
+async function monthAccountLeft(userId, monthKey) {
+  const bounds = monthBounds(monthKey);
+  if (!bounds) return 0;
+  const summaries = await monthSummaries(userId);
+  const viewed = summaries.find((item) => item.month === bounds.key);
+  const carried = viewed?.carried ?? 0;
+  const [incomeResult, spentResult, savingsResult] = await Promise.all([
+    pool.query(
+      "select amount, site_amount from income where user_id = $1 and month = $2",
+      [userId, bounds.start],
+    ),
+    pool.query(
+      `select coalesce(sum(amount), 0)::int as spent
+       from transactions
+       where user_id = $1 and spent_on >= $2 and spent_on < $3`,
+      [userId, bounds.start, bounds.next],
+    ),
+    pool.query(
+      `select direction, coalesce(sum(amount), 0)::int as total
+       from savings_transfers
+       where user_id = $1
+         and transferred_on >= $2::date
+         and transferred_on < $3::date
+       group by direction`,
+      [userId, bounds.start, bounds.next],
+    ),
+  ]);
+  const income = incomeResult.rows[0]?.amount ?? 0;
+  const site = incomeResult.rows[0]?.site_amount ?? 0;
+  const spent = spentResult.rows[0]?.spent ?? 0;
+  let monthIn = 0;
+  let monthOut = 0;
+  for (const row of savingsResult.rows) {
+    if (row.direction === "out") monthOut += row.total;
+    else monthIn += row.total;
+  }
+  return income + site + carried - spent - monthIn + monthOut;
+}
+
 function daysInMonthKey(monthKey) {
   const [year, month] = monthKey.split("-").map(Number);
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -575,6 +642,7 @@ async function loadMonth(userId, month) {
     insights,
     transactions,
     fixedTemplates: await listFixedTemplates(userId),
+    savings: await listSavingsTransfers(userId),
   };
 }
 
@@ -671,6 +739,7 @@ app.delete("/api/users/me", async (req, res, next) => {
       await client.query("begin");
       await client.query("delete from transactions where user_id = $1", [user.id]);
       await client.query("delete from fixed_templates where user_id = $1", [user.id]);
+      await client.query("delete from savings_transfers where user_id = $1", [user.id]);
       await client.query("delete from income where user_id = $1", [user.id]);
       await client.query("delete from categories where user_id = $1", [user.id]);
       await client.query("delete from users where id = $1", [user.id]);
@@ -837,6 +906,113 @@ app.get("/api/fixed-templates", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
     res.json({ templates: await listFixedTemplates(user.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/savings", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    res.set("Cache-Control", "private, no-store");
+    res.json({ savings: await listSavingsTransfers(user.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/savings", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const amount = parseAmountInput(req.body?.amount);
+    const direction = req.body?.direction === "out" ? "out" : "in";
+    const date = String(req.body?.date || "").trim();
+    if (!amount) {
+      return res.status(400).json({ error: "Enter a savings amount greater than zero." });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: "That date is not valid." });
+    }
+
+    const entries = await listSavingsTransfers(user.id);
+    const balance = savingsBalanceFrom(entries);
+    if (direction === "out" && amount > balance) {
+      return res.status(400).json({ error: "Not enough in savings." });
+    }
+    if (direction !== "out") {
+      const accountLeft = await monthAccountLeft(user.id, date.slice(0, 7));
+      if (amount > accountLeft) {
+        return res.status(400).json({
+          error:
+            accountLeft <= 0
+              ? "Nothing left on the account to move into savings."
+              : `You only have ${lek(accountLeft)} left on the account.`,
+        });
+      }
+    }
+
+    await pool.query(
+      `insert into savings_transfers (user_id, amount, direction, transferred_on)
+       values ($1, $2, $3, $4::date)`,
+      [user.id, amount, direction, date],
+    );
+    res.set("Cache-Control", "private, no-store");
+    res.status(201).json(await loadMonth(user.id, date.slice(0, 7)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/savings/import", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const existing = await listSavingsTransfers(user.id);
+    if (existing.length > 0) {
+      res.set("Cache-Control", "private, no-store");
+      return res.json({
+        imported: 0,
+        skipped: true,
+        savings: existing,
+        ledger: await loadMonth(user.id),
+      });
+    }
+
+    const incoming = Array.isArray(req.body?.entries) ? req.body.entries : [];
+    const cleaned = [];
+    for (const entry of incoming) {
+      const amount = parseAmountInput(entry?.amount);
+      const date = String(entry?.date || "").trim();
+      const direction = entry?.direction === "out" ? "out" : "in";
+      if (!amount || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      cleaned.push({ amount, date, direction });
+    }
+    cleaned.sort((a, b) => a.date.localeCompare(b.date));
+
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      for (const entry of cleaned) {
+        await client.query(
+          `insert into savings_transfers (user_id, amount, direction, transferred_on)
+           values ($1, $2, $3, $4::date)`,
+          [user.id, entry.amount, entry.direction, entry.date],
+        );
+      }
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    res.set("Cache-Control", "private, no-store");
+    res.status(201).json({
+      imported: cleaned.length,
+      skipped: false,
+      savings: await listSavingsTransfers(user.id),
+      ledger: await loadMonth(user.id),
+    });
   } catch (error) {
     next(error);
   }
