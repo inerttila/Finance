@@ -3601,6 +3601,7 @@ function ScanInvoiceModal({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [camError, setCamError] = useState("");
+  const [camReady, setCamReady] = useState(false);
   const [camKey, setCamKey] = useState(0);
   const [draft, setDraft] = useState(null);
   const [fixed, setFixed] = useState(false);
@@ -3628,6 +3629,8 @@ function ScanInvoiceModal({
   useEffect(() => {
     if (phase !== "scan") return undefined;
     handledRef.current = false;
+    setCamReady(false);
+    setCamError("");
     let scanner;
     let cancelled = false;
 
@@ -3653,9 +3656,13 @@ function ScanInvoiceModal({
             await lookup(decoded);
           },
         );
-        if (!cancelled) setCamError("");
+        if (!cancelled) {
+          setCamError("");
+          setCamReady(true);
+        }
       } catch (err) {
         if (!cancelled) {
+          setCamReady(false);
           setCamError(
             err?.message?.includes("Permission")
               ? "Camera permission is needed, or paste the invoice link below."
@@ -3667,6 +3674,7 @@ function ScanInvoiceModal({
 
     return () => {
       cancelled = true;
+      setCamReady(false);
       const active = scannerRef.current;
       scannerRef.current = null;
       if (active?.isScanning) {
@@ -3806,14 +3814,31 @@ function ScanInvoiceModal({
               </button>
             </div>
             <div className="scan-body">
-              <p className="hint scan-hint-mobile">
-                Point the camera at the QR on a Tatime fiscal invoice.
-              </p>
-              <p className="hint scan-hint-desktop">
-                Point the camera at the QR on a Tatime fiscal invoice, or paste
-                the verify link.
-              </p>
-              <div id="fiscal-qr-reader" className="scan-camera" key={camKey} />
+              {camError || !camReady ? (
+                <p className="hint">
+                  {camError
+                    ? "Paste the verify link from a Tatime fiscal invoice."
+                    : "Checking camera… You can also paste the verify link below."}
+                </p>
+              ) : (
+                <>
+                  <p className="hint scan-hint-mobile">
+                    Point the camera at the QR on a Tatime fiscal invoice.
+                  </p>
+                  <p className="hint scan-hint-desktop">
+                    Point the camera at the QR on a Tatime fiscal invoice, or
+                    paste the verify link.
+                  </p>
+                </>
+              )}
+              <div
+                id="fiscal-qr-reader"
+                className={
+                  camReady ? "scan-camera scan-camera-on" : "scan-camera"
+                }
+                key={camKey}
+                aria-hidden={!camReady}
+              />
               {loading && <p className="hint">Reading invoice…</p>}
               {camError && (
                 <p className="banner" role="alert">
