@@ -88,6 +88,10 @@ export function monthPace(
   const plotUntil = elapsed === 0 ? 0 : elapsed;
   let left = income;
   const points = [];
+  // Opening balance so the chart starts from the pool, not after day 1's spend.
+  if (plotUntil > 0) {
+    points.push({ day: 1, spent: 0, left, open: true });
+  }
   for (let day = 1; day <= plotUntil; day += 1) {
     const iso = `${monthKey}-${String(day).padStart(2, "0")}`;
     const daySpent = byDay.get(iso) || 0;

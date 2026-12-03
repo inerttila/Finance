@@ -103,6 +103,7 @@ const DEFAULT_PULSE_PREFS = {
   showTodayRoom: false,
   showVsLastMonth: false,
   showFixedLoad: false,
+  showInsights: true,
 };
 
 const PULSE_PREF_OPTIONS = [
@@ -155,6 +156,11 @@ const PULSE_PREF_OPTIONS = [
     key: "showFixedLoad",
     label: "Fixed load",
     hint: "Fixed ÷ pool. Share of the month already locked before day-to-day spending.",
+  },
+  {
+    key: "showInsights",
+    label: "Insight lines",
+    hint: "Biggest spend, busiest category, and fuel total under Right now.",
   },
 ];
 
@@ -1387,7 +1393,7 @@ export default function App() {
             savingsEntries={savingsEntries}
             prefs={pulsePrefs}
           />
-          {data.insights.length > 0 && (
+          {pulsePrefs.showInsights && data.insights.length > 0 && (
             <ul className="insights">
               {data.insights.map((line) => (
                 <li key={line}>{line}</li>
@@ -3219,12 +3225,22 @@ function BalanceChart({ points, income }) {
   const area = `${line} L${xAt(points.length - 1).toFixed(1)} ${yAt(min).toFixed(1)} L${xAt(0).toFixed(1)} ${yAt(min).toFixed(1)} Z`;
   const last = points[points.length - 1];
   const stroke = last.left < 0 ? "#9c3b2e" : "#1e6b45";
-  const labels = points.filter(
-    (point, index) =>
-      index === 0 ||
-      index === points.length - 1 ||
-      (points.length > 10 && point.day % 7 === 1),
-  );
+  const labelIndexes = points
+    .map((point, index) => ({ point, index }))
+    .filter(({ point, index }) => {
+      if (point.open) return true;
+      if (index === points.length - 1) return true;
+      if (points.length <= 10) return !point.open;
+      return point.day % 7 === 1 && !point.open;
+    })
+    // Keep one label per day number (opening + end-of-day 1 both say "1").
+    .filter(({ point }, pos, list) =>
+      point.open
+        ? true
+        : !list.slice(0, pos).some(
+            (item) => !item.point.open && item.point.day === point.day,
+          ),
+    );
   const summary = `Left started at ${lek(income)} and is ${lek(last.left)} after day ${last.day}.`;
 
   return (
@@ -3255,25 +3271,22 @@ function BalanceChart({ points, income }) {
         strokeLinejoin="round"
         strokeLinecap="round"
       />
-      {labels.map((point) => {
-        const index = point.day - 1;
-        return (
-          <text
-            key={point.day}
-            x={xAt(index)}
-            y={height - 6}
-            textAnchor={
-              index === 0
-                ? "start"
-                : index === points.length - 1
-                  ? "end"
-                  : "middle"
-            }
-          >
-            {point.day}
-          </text>
-        );
-      })}
+      {labelIndexes.map(({ point, index }) => (
+        <text
+          key={`${point.open ? "open" : "day"}-${point.day}-${index}`}
+          x={xAt(index)}
+          y={height - 6}
+          textAnchor={
+            index === 0
+              ? "start"
+              : index === points.length - 1
+                ? "end"
+                : "middle"
+          }
+        >
+          {point.day}
+        </text>
+      ))}
     </svg>
   );
 }
