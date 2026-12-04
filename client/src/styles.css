@@ -1815,6 +1815,30 @@ button { cursor: pointer; }
   color: var(--green);
 }
 
+.early-wage-row {
+  margin-top: 14px;
+}
+
+.early-wage-prompt {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.early-wage-cta {
+  display: inline;
+  padding: 0;
+  font-size: inherit;
+  font-weight: 600;
+  vertical-align: baseline;
+}
+
+.early-wage-done {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
 .bar {
   margin-top: 16px;
   height: 8px;

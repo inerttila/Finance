@@ -24,8 +24,13 @@ export async function ensureSchema(pool) {
       month date not null,
       amount int not null check (amount >= 0),
       site_amount int not null default 0 check (site_amount >= 0),
+      prepaid boolean not null default false,
+      early_wage int not null default 0 check (early_wage >= 0),
       primary key (user_id, month)
     );
+
+    alter table income add column if not exists prepaid boolean not null default false;
+    alter table income add column if not exists early_wage int not null default 0;
 
     create table if not exists transactions (
       id serial primary key,

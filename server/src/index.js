@@ -161,7 +161,7 @@ async function monthAccountLeft(userId, monthKey) {
   const carried = viewed?.carried ?? 0;
   const [incomeResult, spentResult, savingsResult] = await Promise.all([
     pool.query(
-      "select amount, site_amount from income where user_id = $1 and month = $2",
+      "select amount, site_amount, prepaid, early_wage from income where user_id = $1 and month = $2",
       [userId, bounds.start],
     ),
     pool.query(
@@ -180,8 +180,10 @@ async function monthAccountLeft(userId, monthKey) {
       [userId, bounds.start, bounds.next],
     ),
   ]);
-  const income = incomeResult.rows[0]?.amount ?? 0;
+  const prepaid = Boolean(incomeResult.rows[0]?.prepaid);
+  const income = prepaid ? 0 : (incomeResult.rows[0]?.amount ?? 0);
   const site = incomeResult.rows[0]?.site_amount ?? 0;
+  const earlyWage = incomeResult.rows[0]?.early_wage ?? 0;
   const spent = spentResult.rows[0]?.spent ?? 0;
   let monthIn = 0;
   let monthOut = 0;
@@ -189,7 +191,7 @@ async function monthAccountLeft(userId, monthKey) {
     if (row.direction === "out") monthOut += row.total;
     else monthIn += row.total;
   }
-  return income + site + carried - spent - monthIn + monthOut;
+  return income + site + carried + earlyWage - spent - monthIn + monthOut;
 }
 
 function daysInMonthKey(monthKey) {
@@ -438,6 +440,8 @@ async function monthSummaries(userId) {
     select to_char(m.month, 'YYYY-MM') as month,
            coalesce(i.amount, 0)::int as income,
            coalesce(i.site_amount, 0)::int as site,
+           coalesce(i.prepaid, false) as prepaid,
+           coalesce(i.early_wage, 0)::int as early_wage,
            coalesce(t.spent, 0)::int as spent,
            coalesce(t.line_count, 0)::int as line_count
     from months m
@@ -456,6 +460,8 @@ async function monthSummaries(userId) {
     month: row.month,
     income: row.income,
     site: row.site,
+    prepaid: Boolean(row.prepaid),
+    earlyWage: row.early_wage || 0,
     spent: row.spent,
     count: row.line_count,
   }));
@@ -469,7 +475,10 @@ function applyCarry(summaries) {
   const enriched = new Map();
   for (const item of ordered) {
     const carried = onHand;
-    const remaining = item.income + (item.site || 0) + carried - item.spent;
+    // Prepaid wage was already counted via the previous month's early wage.
+    const wage = item.prepaid ? 0 : item.income;
+    const remaining =
+      wage + (item.site || 0) + carried + (item.earlyWage || 0) - item.spent;
     enriched.set(item.month, {
       ...item,
       carried,
@@ -491,18 +500,22 @@ async function ensureIncome(userId, monthKey, amount = null) {
   );
   if (existing.rowCount) return;
   let net = amount;
+  let prepaid = false;
   if (net == null) {
     const previous = await pool.query(
-      "select amount from income where user_id = $1 and month < $2 order by month desc limit 1",
+      "select amount, early_wage from income where user_id = $1 and month < $2 order by month desc limit 1",
       [userId, bounds.start],
     );
     if (!previous.rowCount) return;
     net = previous.rows[0].amount;
+    // Wage already sat in last month's pool — open this month without re-adding it.
+    prepaid = (previous.rows[0].early_wage || 0) > 0;
   }
   await pool.query(
-    `insert into income (user_id, month, amount, site_amount) values ($1, $2, $3, 0)
+    `insert into income (user_id, month, amount, site_amount, prepaid, early_wage)
+     values ($1, $2, $3, 0, $4, 0)
      on conflict (user_id, month) do nothing`,
-    [userId, bounds.start, net],
+    [userId, bounds.start, net, prepaid],
   );
 }
 
@@ -527,7 +540,7 @@ async function loadMonth(userId, month) {
   const [incomeResult, txResult, categoryResult, usageResult, fixedUsageResult] =
     await Promise.all([
       pool.query(
-        "select amount, site_amount from income where user_id = $1 and month = $2",
+        "select amount, site_amount, prepaid, early_wage from income where user_id = $1 and month = $2",
         [userId, bounds.start],
       ),
       pool.query(
@@ -562,6 +575,8 @@ async function loadMonth(userId, month) {
   const transactions = txResult.rows.map(mapTx);
   const income = incomeResult.rows[0]?.amount ?? 0;
   const site = incomeResult.rows[0]?.site_amount ?? 0;
+  const prepaid = Boolean(incomeResult.rows[0]?.prepaid);
+  const earlyWage = incomeResult.rows[0]?.early_wage ?? 0;
   const spent = transactions.reduce((sum, tx) => sum + tx.amount, 0);
   const usageBySlug = new Map(
     usageResult.rows.map((row) => [row.category_slug, row.n]),
@@ -616,6 +631,9 @@ async function loadMonth(userId, month) {
   const viewed = summaries.find((item) => item.month === bounds.key);
   const carried = viewed?.carried ?? 0;
   const monthList = summaries.map((item) => ({ ...item, open: item.month === openMonth }));
+  const closed = bounds.key !== openMonth;
+  const wageInPool = prepaid ? 0 : income;
+  const remaining = wageInPool + site + carried + earlyWage - spent;
 
   return {
     user,
@@ -624,13 +642,16 @@ async function loadMonth(userId, month) {
     monthList,
     openMonth,
     pastMonth: summaries.find((item) => item.month !== openMonth)?.month ?? null,
-    closed: bounds.key !== openMonth,
+    closed,
     income,
+    prepaid,
     site,
+    earlyWage,
+    canClaimEarlyWage: !closed && !prepaid && earlyWage === 0 && income > 0,
     carried,
     carriedFrom: viewed?.carriedFrom ?? null,
     spent,
-    remaining: income + site + carried - spent,
+    remaining,
     dayToDay: spent - fixedTotal,
     peopleTotal,
     bankTotal,
@@ -1235,20 +1256,72 @@ app.put("/api/income", async (req, res, next) => {
     }
 
     const existing = await pool.query(
-      "select amount, site_amount from income where user_id = $1 and month = $2",
+      "select amount, site_amount, prepaid, early_wage from income where user_id = $1 and month = $2",
       [user.id, bounds.start],
     );
     const nextAmount = hasAmount ? amount : (existing.rows[0]?.amount ?? 0);
     const nextSite = hasSite ? site : (existing.rows[0]?.site_amount ?? 0);
+    const prepaid = Boolean(existing.rows[0]?.prepaid);
+    const earlyWage = existing.rows[0]?.early_wage ?? 0;
 
     await pool.query(
-      `insert into income (user_id, month, amount, site_amount) values ($1, $2, $3, $4)
+      `insert into income (user_id, month, amount, site_amount, prepaid, early_wage)
+       values ($1, $2, $3, $4, $5, $6)
        on conflict (user_id, month) do update
        set amount = excluded.amount,
            site_amount = excluded.site_amount`,
-      [user.id, bounds.start, nextAmount, nextSite],
+      [user.id, bounds.start, nextAmount, nextSite, prepaid, earlyWage],
     );
     res.json(await loadMonth(user.id, bounds.key));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/income/early-wage", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const summaries = await monthSummaries(user.id);
+    const openMonth = summaries[0]?.month || todayKey();
+    const openBounds = monthBounds(openMonth);
+    if (!openBounds) {
+      return res.status(400).json({ error: "Open month is not valid." });
+    }
+
+    const current = await pool.query(
+      "select amount, prepaid, early_wage from income where user_id = $1 and month = $2",
+      [user.id, openBounds.start],
+    );
+    if (!current.rows[0] || current.rows[0].prepaid) {
+      return res.status(400).json({
+        error: "Set this month’s income first before adding next month’s wage early.",
+      });
+    }
+    if ((current.rows[0].early_wage || 0) > 0) {
+      return res.status(400).json({
+        error: "Next month’s wage is already added to this month.",
+      });
+    }
+
+    let amount = current.rows[0].amount;
+    if (req.body?.amount != null) {
+      amount = Number(String(req.body.amount).trim().replace(/\s/g, ""));
+      if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) {
+        return res.status(400).json({ error: "Enter the wage as a whole number." });
+      }
+    }
+    if (!amount || amount <= 0) {
+      return res.status(400).json({ error: "Set this month’s income first." });
+    }
+
+    await pool.query(
+      `update income set early_wage = $3
+       where user_id = $1 and month = $2`,
+      [user.id, openBounds.start, amount],
+    );
+
+    res.set("Cache-Control", "private, no-store");
+    res.status(201).json(await loadMonth(user.id, openMonth));
   } catch (error) {
     next(error);
   }

@@ -17,6 +17,7 @@ import {
   importSavings,
   openNextMonth,
   renameCategory,
+  claimEarlyWage,
   saveIncome,
   saveSiteMoney,
   scanInvoice,
@@ -1389,7 +1390,6 @@ export default function App() {
           <MonthPulse
             data={data}
             remaining={effectiveRemaining}
-            spentExtra={savingsFlow.monthIn - savingsFlow.monthOut}
             savingsEntries={savingsEntries}
             prefs={pulsePrefs}
           />
@@ -1643,6 +1643,9 @@ export default function App() {
             categories={data.categories}
             month={data.month}
             income={data.income}
+            earlyWage={data.earlyWage || 0}
+            canClaimEarlyWage={Boolean(data.canClaimEarlyWage)}
+            closed={Boolean(data.closed)}
             remaining={effectiveRemaining}
             heroPrefs={heroPrefs}
             pulsePrefs={pulsePrefs}
@@ -3014,7 +3017,6 @@ function UserMenu({
 function MonthPulse({
   data,
   remaining,
-  spentExtra = 0,
   savingsEntries = [],
   prefs = DEFAULT_PULSE_PREFS,
 }) {
@@ -3023,11 +3025,14 @@ function MonthPulse({
     0,
   );
   const left = remaining ?? data.remaining;
-  const pool = data.income + (data.site || 0) + (data.carried || 0);
+  const wage = data.prepaid ? 0 : data.income;
+  const pool =
+    wage + (data.site || 0) + (data.carried || 0) + (data.earlyWage || 0);
+  // Day-to-day pace: expenses only (ignore fixed + savings transfers).
   const pace = monthPace(
     data.month,
     pool,
-    data.spent - fixedSpent + spentExtra,
+    data.spent - fixedSpent,
     left,
     data.transactions,
     todayIso(),
@@ -3389,7 +3394,9 @@ function Hero({
 }) {
   const [siteOpen, setSiteOpen] = useState(false);
   const site = data.site || 0;
-  const pool = data.income + site + (data.carried || 0);
+  const earlyWage = data.earlyWage || 0;
+  const wage = data.prepaid ? 0 : data.income;
+  const pool = wage + site + (data.carried || 0) + earlyWage;
   const spent = data.spent + spentExtra;
   const ratio = pool > 0 ? Math.min(spent / pool, 1) : 0;
   const remaining = remainingProp ?? data.remaining;
@@ -3405,7 +3412,19 @@ function Hero({
           {lek(Math.abs(remaining))}
         </p>
         {prefs.showNetLine && (
-          <p className="sub">of {lek(data.income)} income</p>
+          <p className="sub">
+            of {lek(data.prepaid ? 0 : data.income)} income
+            {data.prepaid ? " (already counted)" : ""}
+          </p>
+        )}
+        {prefs.showCarry && earlyWage > 0 && (
+          <p className="carry">
+            + {lek(earlyWage)}
+            <span className="carry-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="carry-label">next month’s wage</span>
+          </p>
         )}
         {prefs.showCarry && site > 0 && (
           <p className="carry">
@@ -4951,6 +4970,7 @@ function ConfirmModal({
   message,
   confirmLabel = "Delete",
   cancelLabel = "Cancel",
+  confirmClassName = "btn danger",
   busy = false,
   onConfirm,
   onCancel,
@@ -4984,7 +5004,7 @@ function ConfirmModal({
         <p>{message}</p>
         <div className="editor-actions confirm-actions">
           <button
-            className="btn danger"
+            className={confirmClassName}
             type="button"
             disabled={busy}
             onClick={onConfirm}
@@ -5011,6 +5031,9 @@ function ConfigPanel({
   categories,
   month,
   income,
+  earlyWage = 0,
+  canClaimEarlyWage = false,
+  closed = false,
   remaining = 0,
   heroPrefs,
   pulsePrefs = DEFAULT_PULSE_PREFS,
@@ -5035,6 +5058,8 @@ function ConfigPanel({
   const [incomeOpen, setIncomeOpen] = useState(false);
   const [incomeValue, setIncomeValue] = useState(String(income ?? 0));
   const [incomeSaving, setIncomeSaving] = useState(false);
+  const [earlyWageSaving, setEarlyWageSaving] = useState(false);
+  const [confirmEarlyWage, setConfirmEarlyWage] = useState(false);
   const [savingsOpen, setSavingsOpen] = useState(false);
   const [savingsAmount, setSavingsAmount] = useState("");
   const [savingsDate, setSavingsDate] = useState(() =>
@@ -5289,6 +5314,19 @@ function ConfigPanel({
     }
   }
 
+  async function onClaimEarlyWage() {
+    setEarlyWageSaving(true);
+    try {
+      onSaved(await claimEarlyWage());
+      setConfirmEarlyWage(false);
+      onError("");
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setEarlyWageSaving(false);
+    }
+  }
+
   const label = user?.name || "this user";
 
   return (
@@ -5345,6 +5383,28 @@ function ConfigPanel({
             >
               <PenIcon />
             </button>
+          </div>
+        )}
+        {!closed && (canClaimEarlyWage || earlyWage > 0) && (
+          <div className="early-wage-row">
+            {earlyWage > 0 ? (
+              <p className="hint early-wage-done">
+                Next month’s wage ({lek(earlyWage)}) is already in Left. When the
+                new month opens it won’t be added again.
+              </p>
+            ) : (
+              <p className="early-wage-prompt">
+                Did you get your wage today?{" "}
+                <button
+                  type="button"
+                  className="texty early-wage-cta"
+                  disabled={earlyWageSaving || incomeSaving}
+                  onClick={() => setConfirmEarlyWage(true)}
+                >
+                  Add it
+                </button>
+              </p>
+            )}
           </div>
         )}
       </section>
@@ -5796,6 +5856,19 @@ function ConfigPanel({
           <BusyLabel busy={deleting}>Delete account</BusyLabel>
         </button>
       </div>
+
+      {confirmEarlyWage && (
+        <ConfirmModal
+          title="Add next month’s wage?"
+          message={`Add ${lek(income || 0)} into Left now? This month stays open — when the new month starts, that wage won’t be added again.`}
+          confirmLabel="Yes"
+          cancelLabel="No"
+          confirmClassName="btn primary"
+          busy={earlyWageSaving}
+          onConfirm={onClaimEarlyWage}
+          onCancel={() => !earlyWageSaving && setConfirmEarlyWage(false)}
+        />
+      )}
 
       {confirmDelete && (
         <ConfirmModal

@@ -86,6 +86,13 @@ export function saveSiteMoney(month, site) {
   });
 }
 
+export function claimEarlyWage(amount) {
+  return request("/api/income/early-wage", {
+    method: "POST",
+    body: JSON.stringify(amount == null ? {} : { amount }),
+  });
+}
+
 export function createTransaction(payload) {
   return request("/api/transactions", {
     method: "POST",
