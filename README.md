@@ -15,3 +15,7 @@ A private monthly spending ledger. Track what you spend, what’s left, and how 
 - Searches past spending across months
 - Keeps savings goals and category setup in Config
 - Signs in with email, Google, or GitHub — each ledger stays private to you
+- Split a bill with one or more friends by username (equal by default)
+- Pending until they accept; reject re-splits among who’s left
+- Expenses show who it’s shared with and the original bill total
+- Same Share flow when confirming a fiscal QR scan
