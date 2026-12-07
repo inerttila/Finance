@@ -2338,8 +2338,22 @@ button {
   margin: 4px 0 0;
 }
 
+.ledger-tools {
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .ledger-tools input {
-  min-width: min(240px, 100%);
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.ledger-tools .add-expense-ledger,
+.ledger-tools .btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 .day-group {
@@ -3413,9 +3427,10 @@ button {
   }
   .ledger-tools {
     width: 100%;
+    flex-wrap: nowrap;
   }
   .ledger-tools input {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
   }
   .row-main {
