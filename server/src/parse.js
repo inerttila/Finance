@@ -13,30 +13,6 @@ export const CATEGORIES = [
   { slug: "other", name: "Other", color: "#8a8175" },
 ];
 
-const RULES = [
-  { test: /intesa/i, category: "bank" },
-  { test: /benzin|naft/i, category: "fuel" },
-  { test: /farmac/i, category: "pharmacy" },
-  { test: /berber/i, category: "care" },
-  { test: /pantallon|kemish|këpuc|kepuc/i, category: "clothes" },
-  { test: /\bgaz\b/i, category: "home" },
-  { test: /chivas|whisky|wine|\bbirr/i, category: "alcohol" },
-  { test: /market|molto|mjalt|\bushq|\buj\b/i, category: "groceries" },
-  {
-    test: /sufllaq|kokore|sanduic|krepa|pilaf|pica|qofte|akullore|embelsir|tito|soda/i,
-    category: "eating-out",
-  },
-  { test: /kafe/i, category: "coffee" },
-];
-
-export function categorize(description) {
-  const text = description.trim();
-  for (const rule of RULES) {
-    if (rule.test.test(text)) return rule.category;
-  }
-  return "other";
-}
-
 function dayOfWeek(iso) {
   const [year, month, day] = iso.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();

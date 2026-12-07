@@ -68,14 +68,14 @@ export function getBootstrap(month) {
   return request(`/api/bootstrap${query}`);
 }
 
-export function suggest(description) {
-  return request(`/api/suggest?description=${encodeURIComponent(description)}`);
-}
-
-export function saveIncome(month, amount) {
+export function saveIncome(month, amount, options = {}) {
   return request("/api/income", {
     method: "PUT",
-    body: JSON.stringify({ month, amount }),
+    body: JSON.stringify({
+      month,
+      amount,
+      ...(options.scheduleNext ? { scheduleNext: true } : {}),
+    }),
   });
 }
 
@@ -207,5 +207,43 @@ export function scanInvoice(url) {
   return request("/api/invoice-scan", {
     method: "POST",
     body: JSON.stringify({ url }),
+  });
+}
+
+export function searchUsers(q) {
+  const query = String(q || "").trim();
+  if (!query) return Promise.resolve({ users: [] });
+  return request(`/api/users/search?q=${encodeURIComponent(query)}`);
+}
+
+export function createSplit(payload) {
+  return request("/api/splits", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listSplitInbox() {
+  return request("/api/splits/inbox");
+}
+
+export function acceptSplit(id) {
+  return request(`/api/splits/${id}/accept`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function rejectSplit(id) {
+  return request(`/api/splits/${id}/reject`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function ackSplitNotice(id) {
+  return request(`/api/splits/${id}/ack`, {
+    method: "POST",
+    body: JSON.stringify({}),
   });
 }

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { hexclaveServerApp } from "./hexclave/server.js";
 import { resolveFiscalInvoice } from "./invoice.js";
-import { CATEGORIES, categorize, isWeekendIso } from "./parse.js";
+import { CATEGORIES, isWeekendIso } from "./parse.js";
 import { ensureSchema } from "./schema.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -101,6 +101,8 @@ function parseAmountInput(value) {
 }
 
 function mapTx(row) {
+  const splitWith = row.split_with || row.splitWith || null;
+  const splitTotal = row.split_amount_total ?? row.splitAmountTotal ?? null;
   return {
     id: row.id,
     amount: row.amount,
@@ -111,7 +113,53 @@ function mapTx(row) {
     weekend: row.weekend,
     fixed: row.fixed,
     fixedTemplateId: row.fixed_template_id || null,
+    split: splitWith?.length
+      ? {
+          with: splitWith,
+          amountTotal: splitTotal,
+        }
+      : null,
   };
+}
+
+async function loadSplitMetaByTxIds(userId, txIds) {
+  const ids = [...new Set(txIds.filter((id) => Number.isInteger(id) && id > 0))];
+  if (!ids.length) return new Map();
+
+  const { rows } = await pool.query(
+    `with linked as (
+       select distinct s.group_id, s.from_tx_id as tx_id, s.amount_total
+       from bill_splits s
+       where s.from_tx_id = any($1::int[])
+       union
+       select s.group_id, s.to_tx_id as tx_id, s.amount_total
+       from bill_splits s
+       where s.to_tx_id = any($1::int[])
+     )
+     select l.tx_id,
+            l.amount_total,
+            coalesce(
+              array_agg(distinct u.name order by u.name) filter (where u.id <> $2),
+              '{}'
+            ) as split_with
+     from linked l
+     join bill_splits s
+       on s.group_id = l.group_id
+      and s.status = 'accepted'
+     join users u on u.id in (s.from_user_id, s.to_user_id)
+     group by l.tx_id, l.amount_total`,
+    [ids, userId],
+  );
+
+  return new Map(
+    rows.map((row) => [
+      row.tx_id,
+      {
+        split_with: row.split_with || [],
+        split_amount_total: row.amount_total,
+      },
+    ]),
+  );
 }
 
 function mapFixedTemplate(row) {
@@ -132,6 +180,324 @@ function mapSavingsTransfer(row) {
     direction: row.direction === "out" ? "out" : "in",
     date: row.transferred_on,
   };
+}
+
+function mapBillSplit(row, kind = null) {
+  const amountTotal = row.amount_total;
+  const amountFriend = row.amount_friend;
+  const status = row.status;
+  return {
+    id: row.id,
+    groupId: row.group_id || String(row.id),
+    kind:
+      kind ||
+      (status === "accepted"
+        ? "accepted"
+        : status === "declined"
+          ? "declined"
+          : "request"),
+    fromUserId: row.from_user_id,
+    toUserId: row.to_user_id,
+    fromName: row.from_name || null,
+    toName: row.to_name || null,
+    amountTotal,
+    amountFriend,
+    amountSelf: amountTotal - amountFriend,
+    description: row.description,
+    category: row.category_slug,
+    spentOn: row.spent_on,
+    status,
+    fromTxId: row.from_tx_id || null,
+    toTxId: row.to_tx_id || null,
+    createdAt: row.created_at || null,
+    respondedAt: row.responded_at || null,
+  };
+}
+
+function remainingSplitAmounts(amountTotal, remainingFriendCount) {
+  const people = Math.max(1, remainingFriendCount + 1);
+  const eachFriend = Math.floor(amountTotal / people);
+  const amountSelf = Math.max(
+    0,
+    amountTotal - eachFriend * remainingFriendCount,
+  );
+  return { eachFriend, amountSelf, people };
+}
+
+async function maybePostCreatorShare(client, {
+  groupRows,
+  currentId,
+  currentStatus,
+  currentToTxId = null,
+  groupKey,
+  fallbackId,
+}) {
+  const pendingLeft = groupRows.filter(
+    (row) => row.id !== currentId && row.status === "pending",
+  );
+  if (pendingLeft.length > 0) return null;
+
+  const members = groupRows.map((row) =>
+    row.id === currentId
+      ? {
+          ...row,
+          status: currentStatus,
+          to_tx_id: currentToTxId ?? row.to_tx_id,
+        }
+      : row,
+  );
+  const sample = members.find((row) => row.id === currentId) || members[0];
+  const accepted = members.filter((row) => row.status === "accepted");
+  const declined = members.filter((row) => row.status === "declined");
+  const acceptedTotal = accepted.reduce((sum, row) => sum + row.amount_friend, 0);
+
+  // If anyone rejected, re-split the bill equally among who is left.
+  // Otherwise keep the original agreed friend shares.
+  let amountSelf;
+  let friendShare = null;
+  if (declined.length > 0) {
+    const split = remainingSplitAmounts(sample.amount_total, accepted.length);
+    amountSelf = split.amountSelf;
+    friendShare = split.eachFriend;
+  } else {
+    amountSelf = Math.max(0, sample.amount_total - acceptedTotal);
+  }
+
+  let fromTxId = members.find((row) => row.from_tx_id)?.from_tx_id || null;
+
+  async function nextSort(userId) {
+    const { rows } = await client.query(
+      "select coalesce(max(sort_order), 0) + 1 as next from transactions where user_id = $1",
+      [userId],
+    );
+    return rows[0].next;
+  }
+
+  async function resolveCategory(userId, slug) {
+    const exists = await client.query(
+      "select 1 from categories where user_id = $1 and slug = $2",
+      [userId, slug],
+    );
+    if (exists.rowCount) return slug;
+    const other = await client.query(
+      "select slug from categories where user_id = $1 and slug = 'other'",
+      [userId],
+    );
+    if (other.rowCount) return "other";
+    const any = await client.query(
+      "select slug from categories where user_id = $1 order by sort_order, slug limit 1",
+      [userId],
+    );
+    return any.rows[0]?.slug || slug;
+  }
+
+  if (friendShare != null) {
+    for (const row of accepted) {
+      if (row.amount_friend !== friendShare) {
+        await client.query(
+          `update bill_splits set amount_friend = $2 where id = $1`,
+          [row.id, friendShare],
+        );
+      }
+      if (row.to_tx_id) {
+        await client.query(
+          `update transactions set amount = $2 where id = $1`,
+          [row.to_tx_id, friendShare],
+        );
+      }
+    }
+  }
+
+  if (amountSelf > 0 && !fromTxId) {
+    const fromCategory = await resolveCategory(
+      sample.from_user_id,
+      sample.category_slug,
+    );
+    const fromSort = await nextSort(sample.from_user_id);
+    const weekend = isWeekendIso(sample.spent_on);
+    const fromTx = await client.query(
+      `insert into transactions
+        (user_id, amount, description, category_slug, people, spent_on, weekend, sort_order, fixed)
+       values ($1, $2, $3, $4, '{}', $5, $6, $7, false)
+       returning id`,
+      [
+        sample.from_user_id,
+        amountSelf,
+        sample.description,
+        fromCategory,
+        sample.spent_on,
+        weekend,
+        fromSort,
+      ],
+    );
+    fromTxId = fromTx.rows[0].id;
+  } else if (amountSelf > 0 && fromTxId) {
+    await client.query(`update transactions set amount = $2 where id = $1`, [
+      fromTxId,
+      amountSelf,
+    ]);
+  }
+
+  if (fromTxId) {
+    await client.query(
+      `update bill_splits
+       set from_tx_id = $2
+       where ${groupKey ? "group_id = $1" : "id = $1"}`,
+      [groupKey || fallbackId, fromTxId],
+    );
+  }
+
+  return fromTxId;
+}
+
+function groupPendingSplits(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = row.group_id || String(row.id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups.values()].map((members) => {
+    const first = members[0];
+    const declined = members.filter((row) => row.status === "declined");
+    const open = members.filter((row) => row.status !== "declined");
+    const reEqualize = declined.length > 0;
+    const { eachFriend, amountSelf } = reEqualize
+      ? remainingSplitAmounts(first.amount_total, open.length)
+      : {
+          eachFriend: null,
+          amountSelf: Math.max(
+            0,
+            first.amount_total -
+              open.reduce((sum, row) => sum + row.amount_friend, 0),
+          ),
+        };
+    const friends = members.map((row) => ({
+      splitId: row.id,
+      userId: row.to_user_id,
+      name: row.to_name,
+      amount:
+        row.status === "declined"
+          ? row.amount_friend
+          : reEqualize
+            ? eachFriend
+            : row.amount_friend,
+      status: row.status,
+    }));
+    const openFriends = friends.filter((item) => item.status !== "declined");
+    const openFriendsTotal = openFriends.reduce(
+      (sum, item) => sum + item.amount,
+      0,
+    );
+    return {
+      groupId: first.group_id || String(first.id),
+      amountTotal: first.amount_total,
+      amountSelf,
+      friendsTotal: openFriendsTotal,
+      description: first.description,
+      category: first.category_slug,
+      spentOn: first.spent_on,
+      friends,
+      // Keep flat fields for older UI paths.
+      toName: openFriends.map((item) => item.name).join(", "),
+      amountFriend: openFriendsTotal,
+    };
+  });
+}
+
+async function listPendingSplitsForUser(userId, { direction, monthKey } = {}) {
+  const params = [userId];
+  let where = "s.status = 'pending'";
+  if (direction === "from") {
+    where += " and s.from_user_id = $1";
+  } else if (direction === "to") {
+    where += " and s.to_user_id = $1";
+  } else {
+    where += " and (s.from_user_id = $1 or s.to_user_id = $1)";
+  }
+  if (monthKey) {
+    const bounds = monthBounds(monthKey);
+    if (bounds) {
+      params.push(bounds.start, bounds.next);
+      where += ` and s.spent_on >= $${params.length - 1}::date and s.spent_on < $${params.length}::date`;
+    }
+  }
+  const { rows } = await pool.query(
+    `select s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_total, s.amount_friend,
+            s.description, s.category_slug,
+            to_char(s.spent_on, 'YYYY-MM-DD') as spent_on,
+            s.status, s.from_tx_id, s.to_tx_id, s.created_at, s.responded_at,
+            f.name as from_name, t.name as to_name
+     from bill_splits s
+     join users f on f.id = s.from_user_id
+     join users t on t.id = s.to_user_id
+     where ${where}
+     order by s.created_at desc, s.id desc`,
+    params,
+  );
+  return rows;
+}
+
+async function listPendingSplitGroupsForUser(userId, monthKey) {
+  const params = [userId];
+  let monthClause = "";
+  if (monthKey) {
+    const bounds = monthBounds(monthKey);
+    if (bounds) {
+      params.push(bounds.start, bounds.next);
+      monthClause = ` and s.spent_on >= $${params.length - 1}::date and s.spent_on < $${params.length}::date`;
+    }
+  }
+  const { rows } = await pool.query(
+    `select s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_total, s.amount_friend,
+            s.description, s.category_slug,
+            to_char(s.spent_on, 'YYYY-MM-DD') as spent_on,
+            s.status, s.from_tx_id, s.to_tx_id, s.created_at, s.responded_at,
+            f.name as from_name, t.name as to_name
+     from bill_splits s
+     join users f on f.id = s.from_user_id
+     join users t on t.id = s.to_user_id
+     where s.from_user_id = $1
+       and s.group_id in (
+         select distinct group_id
+         from bill_splits
+         where from_user_id = $1
+           and status = 'pending'
+           and group_id is not null
+       )
+       ${monthClause}
+     order by s.created_at desc, s.id desc`,
+    params,
+  );
+  return groupPendingSplits(rows);
+}
+
+async function listSplitInboxForUser(userId) {
+  const { rows } = await pool.query(
+    `select s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_total, s.amount_friend,
+            s.description, s.category_slug,
+            to_char(s.spent_on, 'YYYY-MM-DD') as spent_on,
+            s.status, s.from_tx_id, s.to_tx_id, s.created_at, s.responded_at,
+            f.name as from_name, t.name as to_name,
+            case
+              when s.status = 'pending' and s.to_user_id = $1 then 'request'
+              when s.status = 'declined' then 'declined'
+              else 'accepted'
+            end as notice_kind
+     from bill_splits s
+     join users f on f.id = s.from_user_id
+     join users t on t.id = s.to_user_id
+     where
+       (s.status = 'pending' and s.to_user_id = $1)
+       or (
+         s.status in ('accepted', 'declined')
+         and s.from_user_id = $1
+         and s.from_ack_at is null
+       )
+     order by coalesce(s.responded_at, s.created_at) desc, s.id desc`,
+    [userId],
+  );
+  return rows.map((row) => mapBillSplit(row, row.notice_kind));
 }
 
 async function listSavingsTransfers(userId) {
@@ -503,13 +869,15 @@ async function ensureIncome(userId, monthKey, amount = null) {
   let prepaid = false;
   if (net == null) {
     const previous = await pool.query(
-      "select amount, early_wage from income where user_id = $1 and month < $2 order by month desc limit 1",
+      "select amount, next_amount, early_wage from income where user_id = $1 and month < $2 order by month desc limit 1",
       [userId, bounds.start],
     );
     if (!previous.rowCount) return;
-    net = previous.rows[0].amount;
+    const prev = previous.rows[0];
+    // Scheduled next-month income wins over the previous month's current amount.
+    net = prev.next_amount != null ? prev.next_amount : prev.amount;
     // Wage already sat in last month's pool — open this month without re-adding it.
-    prepaid = (previous.rows[0].early_wage || 0) > 0;
+    prepaid = (prev.early_wage || 0) > 0;
   }
   await pool.query(
     `insert into income (user_id, month, amount, site_amount, prepaid, early_wage)
@@ -540,7 +908,7 @@ async function loadMonth(userId, month) {
   const [incomeResult, txResult, categoryResult, usageResult, fixedUsageResult] =
     await Promise.all([
       pool.query(
-        "select amount, site_amount, prepaid, early_wage from income where user_id = $1 and month = $2",
+        "select amount, site_amount, prepaid, early_wage, next_amount from income where user_id = $1 and month = $2",
         [userId, bounds.start],
       ),
       pool.query(
@@ -572,11 +940,22 @@ async function loadMonth(userId, month) {
       ),
     ]);
 
-  const transactions = txResult.rows.map(mapTx);
+  const splitMeta = await loadSplitMetaByTxIds(
+    userId,
+    txResult.rows.map((row) => row.id),
+  );
+  const transactions = txResult.rows.map((row) => {
+    const meta = splitMeta.get(row.id);
+    return mapTx(meta ? { ...row, ...meta } : row);
+  });
   const income = incomeResult.rows[0]?.amount ?? 0;
   const site = incomeResult.rows[0]?.site_amount ?? 0;
   const prepaid = Boolean(incomeResult.rows[0]?.prepaid);
   const earlyWage = incomeResult.rows[0]?.early_wage ?? 0;
+  const nextIncome =
+    incomeResult.rows[0]?.next_amount == null
+      ? null
+      : incomeResult.rows[0].next_amount;
   const spent = transactions.reduce((sum, tx) => sum + tx.amount, 0);
   const usageBySlug = new Map(
     usageResult.rows.map((row) => [row.category_slug, row.n]),
@@ -599,16 +978,6 @@ async function loadMonth(userId, month) {
       hasRecords: recordCount > 0,
     };
   });
-
-  const personMap = new Map();
-  for (const tx of transactions) {
-    for (const person of tx.people) {
-      const current = personMap.get(person) || { name: person, total: 0, count: 0 };
-      current.total += tx.amount;
-      current.count += 1;
-      personMap.set(person, current);
-    }
-  }
 
   const peopleTotal = byCategory.find((category) => category.slug === "people")?.total ?? 0;
   const bankTotal = byCategory.find((category) => category.slug === "bank")?.total ?? 0;
@@ -644,6 +1013,7 @@ async function loadMonth(userId, month) {
     pastMonth: summaries.find((item) => item.month !== openMonth)?.month ?? null,
     closed,
     income,
+    nextIncome,
     prepaid,
     site,
     earlyWage,
@@ -659,11 +1029,13 @@ async function loadMonth(userId, month) {
     weekday: spent - weekend,
     count: transactions.length,
     categories: byCategory,
-    people: [...personMap.values()].sort((a, b) => b.total - a.total),
+    people: [],
     insights,
     transactions,
     fixedTemplates: await listFixedTemplates(userId),
     savings: await listSavingsTransfers(userId),
+    pendingSplits: await listPendingSplitGroupsForUser(userId, bounds.key),
+    splitInbox: await listSplitInboxForUser(userId),
   };
 }
 
@@ -697,6 +1069,35 @@ app.get("/api/users", async (req, res, next) => {
     const user = await getUserByAuthId(authUser.id);
     res.set("Cache-Control", "private, no-store");
     res.json({ users: user ? [user] : [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/users/search", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const q = String(req.query?.q || "").trim();
+    if (q.length < 1) {
+      return res.json({ users: [] });
+    }
+    if (q.length > 40) {
+      return res.status(400).json({ error: "Search is too long." });
+    }
+    const pattern = `${q.replace(/[%_\\]/g, "\\$&")}%`;
+    const { rows } = await pool.query(
+      `select id, name
+       from users
+       where id <> $1
+         and lower(name) like lower($2) escape '\\'
+       order by lower(name)
+       limit 8`,
+      [user.id, pattern],
+    );
+    res.set("Cache-Control", "private, no-store");
+    res.json({
+      users: rows.map((row) => ({ id: row.id, name: row.name })),
+    });
   } catch (error) {
     next(error);
   }
@@ -758,6 +1159,10 @@ app.delete("/api/users/me", async (req, res, next) => {
     const client = await pool.connect();
     try {
       await client.query("begin");
+      await client.query(
+        "delete from bill_splits where from_user_id = $1 or to_user_id = $1",
+        [user.id],
+      );
       await client.query("delete from transactions where user_id = $1", [user.id]);
       await client.query("delete from fixed_templates where user_id = $1", [user.id]);
       await client.query("delete from savings_transfers where user_id = $1", [user.id]);
@@ -791,11 +1196,6 @@ app.get("/api/bootstrap", async (req, res, next) => {
   }
 });
 
-app.get("/api/suggest", (req, res) => {
-  const description = String(req.query.description || "");
-  res.json({ category: categorize(description) });
-});
-
 app.post("/api/invoice-scan", async (req, res, next) => {
   try {
     await resolveUserId(req);
@@ -803,7 +1203,7 @@ app.post("/api/invoice-scan", async (req, res, next) => {
     const invoice = await resolveFiscalInvoice(raw);
     res.json({
       ...invoice,
-      category: categorize(invoice.description),
+      category: "other",
     });
   } catch (error) {
     if (error.status) {
@@ -1237,6 +1637,7 @@ app.put("/api/income", async (req, res, next) => {
 
     const hasAmount = req.body?.amount != null;
     const hasSite = req.body?.site != null;
+    const scheduleNext = Boolean(req.body?.scheduleNext);
     if (!hasAmount && !hasSite) {
       return res.status(400).json({ error: "Enter the net as a whole number." });
     }
@@ -1256,14 +1657,36 @@ app.put("/api/income", async (req, res, next) => {
     }
 
     const existing = await pool.query(
-      "select amount, site_amount, prepaid, early_wage from income where user_id = $1 and month = $2",
+      "select amount, site_amount, prepaid, early_wage, next_amount from income where user_id = $1 and month = $2",
       [user.id, bounds.start],
     );
-    const nextAmount = hasAmount ? amount : (existing.rows[0]?.amount ?? 0);
+    const currentAmount = existing.rows[0]?.amount ?? 0;
     const nextSite = hasSite ? site : (existing.rows[0]?.site_amount ?? 0);
     const prepaid = Boolean(existing.rows[0]?.prepaid);
     const earlyWage = existing.rows[0]?.early_wage ?? 0;
 
+    if (scheduleNext) {
+      if (!hasAmount) {
+        return res.status(400).json({ error: "Enter the net as a whole number." });
+      }
+      const summaries = await monthSummaries(user.id);
+      const openMonth = summaries[0]?.month || null;
+      if (openMonth && bounds.key !== openMonth) {
+        return res.status(400).json({
+          error: "Schedule next-month income from the open month.",
+        });
+      }
+      await pool.query(
+        `insert into income (user_id, month, amount, site_amount, prepaid, early_wage, next_amount)
+         values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (user_id, month) do update
+         set next_amount = excluded.next_amount`,
+        [user.id, bounds.start, currentAmount, nextSite, prepaid, earlyWage, amount],
+      );
+      return res.json(await loadMonth(user.id, bounds.key));
+    }
+
+    const nextAmount = hasAmount ? amount : currentAmount;
     await pool.query(
       `insert into income (user_id, month, amount, site_amount, prepaid, early_wage)
        values ($1, $2, $3, $4, $5, $6)
@@ -1273,6 +1696,379 @@ app.put("/api/income", async (req, res, next) => {
       [user.id, bounds.start, nextAmount, nextSite, prepaid, earlyWage],
     );
     res.json(await loadMonth(user.id, bounds.key));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/splits/inbox", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const inbox = await listSplitInboxForUser(user.id);
+    res.set("Cache-Control", "private, no-store");
+    res.json({ splits: inbox, count: inbox.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/splits/:id/ack", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: "That split was not found." });
+    }
+    const result = await pool.query(
+      `update bill_splits
+       set from_ack_at = now()
+       where id = $1
+         and from_user_id = $2
+         and status in ('accepted', 'declined')
+         and from_ack_at is null
+       returning id`,
+      [id, user.id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ error: "That notice was not found." });
+    }
+    res.set("Cache-Control", "private, no-store");
+    res.json({ ledger: await loadMonth(user.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/splits", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const amountTotal = parseAmountInput(req.body?.amountTotal ?? req.body?.amount);
+    const description = String(req.body?.description || "").trim().replace(/\s+/g, " ");
+    const category = String(req.body?.category || "");
+    const spentOn = String(req.body?.spentOn || "");
+
+    let shareInputs = Array.isArray(req.body?.shares) ? req.body.shares : null;
+    if (!shareInputs) {
+      shareInputs = [
+        {
+          toUserId: req.body?.toUserId ?? req.body?.friendId,
+          friendName: req.body?.friendName,
+          amount: req.body?.amountFriend,
+        },
+      ];
+    }
+
+    if (!amountTotal) {
+      return res.status(400).json({ error: "Enter the bill amount." });
+    }
+    if (!description || description.length > 180) {
+      return res.status(400).json({ error: "Write what the money was for." });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(spentOn)) {
+      return res.status(400).json({ error: "That date is not valid." });
+    }
+    if (!(await categoryExists(user.id, category))) {
+      return res.status(400).json({ error: "That category does not exist." });
+    }
+
+    const shares = [];
+    const seen = new Set();
+    for (const raw of shareInputs) {
+      const amount = parseAmountInput(raw?.amount ?? raw?.amountFriend);
+      if (!amount) {
+        return res.status(400).json({ error: "Enter each friend’s share as a whole number." });
+      }
+      let friend = null;
+      const friendId = Number(raw?.toUserId ?? raw?.friendId);
+      const friendName = String(raw?.friendName || raw?.name || "").trim();
+      if (Number.isInteger(friendId) && friendId > 0) {
+        friend = await getUser(friendId);
+      } else if (friendName) {
+        const found = await pool.query(
+          "select id, name, auth_id from users where lower(name) = lower($1)",
+          [friendName],
+        );
+        friend = found.rows[0] ? mapUser(found.rows[0]) : null;
+      }
+      if (!friend || friend.id === user.id) {
+        return res.status(400).json({ error: "Choose each friend by their username." });
+      }
+      if (seen.has(friend.id)) {
+        return res.status(400).json({ error: "Each friend can only appear once." });
+      }
+      seen.add(friend.id);
+      shares.push({ friend, amount });
+    }
+
+    if (!shares.length) {
+      return res.status(400).json({ error: "Add at least one friend." });
+    }
+
+    const friendsTotal = shares.reduce((sum, item) => sum + item.amount, 0);
+    if (friendsTotal > amountTotal) {
+      return res.status(400).json({
+        error: "The shares together can’t be bigger than the bill.",
+      });
+    }
+
+    const summaries = await monthSummaries(user.id);
+    const openMonth = summaries[0]?.month || null;
+    const pastMonth = summaries.find((item) => item.month !== openMonth)?.month || null;
+    const targetMonth = spentOn.slice(0, 7);
+    if (openMonth && targetMonth < openMonth && targetMonth !== pastMonth) {
+      return res.status(400).json({ error: "You can split a bill in this month or the past month." });
+    }
+
+    const groupIdResult = await pool.query("select gen_random_uuid() as id");
+    const groupId = groupIdResult.rows[0].id;
+    const createdIds = [];
+    for (const share of shares) {
+      const { rows } = await pool.query(
+        `insert into bill_splits
+          (group_id, from_user_id, to_user_id, amount_total, amount_friend, description, category_slug, spent_on, status)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
+         returning id`,
+        [
+          groupId,
+          user.id,
+          share.friend.id,
+          amountTotal,
+          share.amount,
+          description,
+          category,
+          spentOn,
+        ],
+      );
+      createdIds.push(rows[0].id);
+    }
+
+    const created = await pool.query(
+      `select s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_total, s.amount_friend,
+              s.description, s.category_slug,
+              to_char(s.spent_on, 'YYYY-MM-DD') as spent_on,
+              s.status, s.from_tx_id, s.to_tx_id, s.created_at, s.responded_at,
+              f.name as from_name, t.name as to_name
+       from bill_splits s
+       join users f on f.id = s.from_user_id
+       join users t on t.id = s.to_user_id
+       where s.id = any($1::int[])
+       order by s.id`,
+      [createdIds],
+    );
+
+    res.set("Cache-Control", "private, no-store");
+    res.status(201).json({
+      splits: created.rows.map((row) => mapBillSplit(row, "request")),
+      pendingGroup: groupPendingSplits(created.rows)[0] || null,
+      ledger: await loadMonth(user.id, spentOn.slice(0, 7)),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/splits/:id/accept", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: "That split was not found." });
+    }
+
+    const peek = await pool.query(
+      `select id, group_id, from_user_id, to_user_id, amount_total, amount_friend,
+              description, category_slug,
+              to_char(spent_on, 'YYYY-MM-DD') as spent_on, status
+       from bill_splits where id = $1`,
+      [id],
+    );
+    const preview = peek.rows[0];
+    if (!preview) {
+      return res.status(404).json({ error: "That split was not found." });
+    }
+    if (preview.to_user_id !== user.id) {
+      return res.status(403).json({ error: "Only the friend can accept this split." });
+    }
+    if (preview.status !== "pending") {
+      return res.status(400).json({ error: "That split is already settled." });
+    }
+
+    const spentOn = preview.spent_on;
+    const monthKey = spentOn.slice(0, 7);
+    await ensureIncome(preview.from_user_id, monthKey);
+    await ensureIncome(preview.to_user_id, monthKey);
+
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      const groupKey = preview.group_id;
+      const groupRows = await client.query(
+        `select id, group_id, from_user_id, to_user_id, amount_total, amount_friend,
+                description, category_slug,
+                to_char(spent_on, 'YYYY-MM-DD') as spent_on, status, from_tx_id
+         from bill_splits
+         where ${groupKey ? "group_id = $1" : "id = $1"}
+         for update`,
+        [groupKey || id],
+      );
+      const split = groupRows.rows.find((row) => row.id === id);
+      if (!split || split.status !== "pending") {
+        await client.query("rollback");
+        return res.status(400).json({ error: "That split is already settled." });
+      }
+
+      async function nextSort(userId) {
+        const { rows } = await client.query(
+          "select coalesce(max(sort_order), 0) + 1 as next from transactions where user_id = $1",
+          [userId],
+        );
+        return rows[0].next;
+      }
+
+      async function resolveCategory(userId, slug) {
+        const exists = await client.query(
+          "select 1 from categories where user_id = $1 and slug = $2",
+          [userId, slug],
+        );
+        if (exists.rowCount) return slug;
+        const other = await client.query(
+          "select slug from categories where user_id = $1 and slug = 'other'",
+          [userId],
+        );
+        if (other.rowCount) return "other";
+        const any = await client.query(
+          "select slug from categories where user_id = $1 order by sort_order, slug limit 1",
+          [userId],
+        );
+        return any.rows[0]?.slug || slug;
+      }
+
+      const toCategory = await resolveCategory(split.to_user_id, split.category_slug);
+      const weekend = isWeekendIso(split.spent_on);
+      const note = split.description;
+      const toSort = await nextSort(split.to_user_id);
+      const toTx = await client.query(
+        `insert into transactions
+          (user_id, amount, description, category_slug, people, spent_on, weekend, sort_order, fixed)
+         values ($1, $2, $3, $4, '{}', $5, $6, $7, false)
+         returning id`,
+        [split.to_user_id, split.amount_friend, note, toCategory, split.spent_on, weekend, toSort],
+      );
+      const toTxId = toTx.rows[0].id;
+
+      await client.query(
+        `update bill_splits
+         set status = 'accepted',
+             to_tx_id = $2,
+             responded_at = now()
+         where id = $1`,
+        [split.id, toTxId],
+      );
+
+      await maybePostCreatorShare(client, {
+        groupRows: groupRows.rows,
+        currentId: split.id,
+        currentStatus: "accepted",
+        currentToTxId: toTxId,
+        groupKey,
+        fallbackId: id,
+      });
+
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    res.set("Cache-Control", "private, no-store");
+    res.json({
+      ledger: await loadMonth(user.id, monthKey),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/splits/:id/reject", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: "That split was not found." });
+    }
+
+    const peek = await pool.query(
+      `select id, group_id, from_user_id, to_user_id, amount_total, amount_friend,
+              description, category_slug,
+              to_char(spent_on, 'YYYY-MM-DD') as spent_on, status
+       from bill_splits where id = $1`,
+      [id],
+    );
+    const preview = peek.rows[0];
+    if (!preview) {
+      return res.status(404).json({ error: "That split was not found." });
+    }
+    if (preview.to_user_id !== user.id) {
+      return res.status(403).json({ error: "Only the friend can reject this split." });
+    }
+    if (preview.status !== "pending") {
+      return res.status(400).json({ error: "That split is already settled." });
+    }
+
+    const spentOn = preview.spent_on;
+    const monthKey = spentOn.slice(0, 7);
+    await ensureIncome(preview.from_user_id, monthKey);
+
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      const groupKey = preview.group_id;
+      const groupRows = await client.query(
+        `select id, group_id, from_user_id, to_user_id, amount_total, amount_friend,
+                description, category_slug,
+                to_char(spent_on, 'YYYY-MM-DD') as spent_on, status, from_tx_id
+         from bill_splits
+         where ${groupKey ? "group_id = $1" : "id = $1"}
+         for update`,
+        [groupKey || id],
+      );
+      const split = groupRows.rows.find((row) => row.id === id);
+      if (!split || split.status !== "pending") {
+        await client.query("rollback");
+        return res.status(400).json({ error: "That split is already settled." });
+      }
+
+      await client.query(
+        `update bill_splits
+         set status = 'declined',
+             responded_at = now(),
+             from_ack_at = null
+         where id = $1`,
+        [split.id],
+      );
+
+      await maybePostCreatorShare(client, {
+        groupRows: groupRows.rows,
+        currentId: split.id,
+        currentStatus: "declined",
+        groupKey,
+        fallbackId: id,
+      });
+
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    res.set("Cache-Control", "private, no-store");
+    res.json({
+      ledger: await loadMonth(user.id, monthKey),
+    });
   } catch (error) {
     next(error);
   }
@@ -1366,10 +2162,6 @@ app.get("/api/transactions/search", async (req, res, next) => {
          and (
            $2 = ''
            or description ilike $2 escape '\\'
-           or exists (
-             select 1 from unnest(people) as person
-             where person ilike $2 escape '\\'
-           )
            or ($3 <> '' and amount::text like $3)
            or ($3 <> '' and to_char(amount, 'FM999999999') like $3)
          )

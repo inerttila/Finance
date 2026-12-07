@@ -4,7 +4,6 @@ import {
   createCategory,
   createFixedTemplate,
   createSavingsTransfer,
-  createTransaction,
   createUser,
   deleteCategory,
   deleteCurrentUser,
@@ -20,19 +19,17 @@ import {
   claimEarlyWage,
   saveIncome,
   saveSiteMoney,
-  scanInvoice,
   searchTransactions,
   setStoredUserId,
-  suggest,
   updateTransaction,
 } from "./api.js";
-import { Html5Qrcode } from "html5-qrcode";
 import {
   countLines,
   daysInMonth,
   defaultDateInMonth,
   formatDay,
   formatMonth,
+  shiftMonth,
   formatRunway,
   isWeekend,
   lek,
@@ -41,6 +38,19 @@ import {
   parseMoney,
   todayIso,
 } from "./format.js";
+import {
+  quickCategoriesKey,
+  readQuickCategorySlugs,
+  writeQuickCategorySlugs,
+} from "./lib/quickCategories.js";
+import {
+  AddExpenseModal,
+  ScanInvoiceModal,
+} from "./components/AddExpense.jsx";
+import {
+  PendingSplitRow,
+  SplitNotifyBell,
+} from "./components/SplitBill.jsx";
 
 const AVATAR_COLORS = [
   "#9c3b2e",
@@ -468,49 +478,6 @@ function writePulsePrefs(userId, prefs) {
   localStorage.setItem(pulsePrefsKey(userId), JSON.stringify(prefs));
 }
 
-const DEFAULT_QUICK_CATEGORY_SLUGS = [
-  "coffee",
-  "eating-out",
-  "groceries",
-  "fuel",
-  "home",
-  "other",
-];
-
-function quickCategoriesKey(userId) {
-  return `finance-quick-categories:${userId || "anon"}`;
-}
-
-function readQuickCategorySlugs(userId, categories = []) {
-  const available = new Set(categories.map((item) => item.slug));
-  try {
-    const raw = localStorage.getItem(quickCategoriesKey(userId));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const cleaned = parsed
-          .map((slug) => String(slug || "").trim())
-          .filter((slug) => slug && (!available.size || available.has(slug)));
-        if (cleaned.length) return cleaned.slice(0, 8);
-      }
-    }
-  } catch {
-    /* fall through */
-  }
-  const defaults = DEFAULT_QUICK_CATEGORY_SLUGS.filter(
-    (slug) => !available.size || available.has(slug),
-  );
-  if (defaults.length) return defaults;
-  return categories.slice(0, 6).map((item) => item.slug);
-}
-
-function writeQuickCategorySlugs(userId, slugs) {
-  localStorage.setItem(
-    quickCategoriesKey(userId),
-    JSON.stringify(slugs.slice(0, 8)),
-  );
-}
-
 function clearFinanceLocalData(userId) {
   const id = userId || "anon";
   const exact = new Set([
@@ -576,7 +543,6 @@ export default function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [category, setCategory] = useState("all");
-  const [person, setPerson] = useState("all");
   const [query, setQuery] = useState("");
   const [addTarget, setAddTarget] = useState(null);
   const [editingId, setEditingId] = useState(null);
@@ -839,18 +805,17 @@ export default function App() {
     return data.transactions
       .filter((tx) => {
         if (category !== "all" && tx.category !== category) return false;
-        if (person !== "all" && !tx.people.includes(person)) return false;
         if (!needle) return true;
-        const haystack =
-          `${tx.description} ${tx.people.join(" ")}`.toLowerCase();
-        return haystack.includes(needle);
+        return String(tx.description || "")
+          .toLowerCase()
+          .includes(needle);
       })
       .slice()
       .sort((a, b) => {
         if (a.spentOn !== b.spentOn) return b.spentOn.localeCompare(a.spentOn);
         return b.id - a.id;
       });
-  }, [data, category, person, query]);
+  }, [data, category, query]);
 
   const groups = useMemo(() => {
     const next = [];
@@ -866,8 +831,7 @@ export default function App() {
     return next;
   }, [filtered]);
 
-  const filtersOn =
-    category !== "all" || person !== "all" || query.trim() !== "";
+  const filtersOn = category !== "all" || query.trim() !== "";
 
   const siteEntries = useMemo(() => {
     if (!data) return [];
@@ -952,6 +916,8 @@ export default function App() {
 
   const savingsOnly = category === SAVINGS_CATEGORY.slug;
 
+  const pendingSplits = data?.pendingSplits || [];
+
   const ledgerDays = useMemo(() => {
     const byDate = new Map();
     for (const group of groups) {
@@ -960,6 +926,7 @@ export default function App() {
         items: group.items,
         moneyIn: [],
         savingsIn: [],
+        pendingSplits: [],
         total: group.total,
       });
     }
@@ -970,7 +937,14 @@ export default function App() {
           const date = entry.date || defaultDateInMonth(data?.month);
           let day = byDate.get(date);
           if (!day) {
-            day = { date, items: [], moneyIn: [], savingsIn: [], total: 0 };
+            day = {
+              date,
+              items: [],
+              moneyIn: [],
+              savingsIn: [],
+              pendingSplits: [],
+              total: 0,
+            };
             byDate.set(date, day);
           }
           day.moneyIn.push(entry);
@@ -982,7 +956,14 @@ export default function App() {
         if (savingsOnly && entry.direction === "out") continue;
         let day = byDate.get(date);
         if (!day) {
-          day = { date, items: [], moneyIn: [], savingsIn: [], total: 0 };
+          day = {
+            date,
+            items: [],
+            moneyIn: [],
+            savingsIn: [],
+            pendingSplits: [],
+            total: 0,
+          };
           byDate.set(date, day);
         }
         if (entry.direction === "out") {
@@ -997,13 +978,35 @@ export default function App() {
         }
       }
     }
+    if (!savingsOnly) {
+      for (const split of pendingSplits) {
+        const date = split.spentOn;
+        if (data?.month && !String(date).startsWith(data.month)) continue;
+        if (category !== "all" && split.category !== category) continue;
+        let day = byDate.get(date);
+        if (!day) {
+          day = {
+            date,
+            items: [],
+            moneyIn: [],
+            savingsIn: [],
+            pendingSplits: [],
+            total: 0,
+          };
+          byDate.set(date, day);
+        }
+        day.pendingSplits.push(split);
+      }
+    }
     return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
   }, [
     groups,
     siteEntries,
     savingsEntries,
+    pendingSplits,
     filtersOn,
     savingsOnly,
+    category,
     data?.month,
   ]);
 
@@ -1032,7 +1035,6 @@ export default function App() {
 
   function clearFilters() {
     setCategory("all");
-    setPerson("all");
     setQuery("");
   }
 
@@ -1311,6 +1313,16 @@ export default function App() {
               </svg>
             </button>
           )}
+          {data ? (
+            <SplitNotifyBell
+              inbox={data.splitInbox || []}
+              onAccepted={(payload) => {
+                applyPayload(payload);
+                setError("");
+              }}
+              onError={setError}
+            />
+          ) : null}
           <p className="month-label month-label-inline">
             {data
               ? formatMonth(data.month)
@@ -1462,29 +1474,6 @@ export default function App() {
                   setCategory((current) => (current === slug ? "all" : slug))
                 }
               />
-
-              {data.people.length > 0 && (
-                <div className="rail-block">
-                  <h2>Names in the notes</h2>
-                  <div className="person-list">
-                    {data.people.map((item) => {
-                      const active = person === item.name;
-                      return (
-                        <button
-                          key={item.name}
-                          type="button"
-                          className={active ? "person on" : "person"}
-                          aria-pressed={active}
-                          onClick={() => setPerson(active ? "all" : item.name)}
-                        >
-                          <span>{item.name}</span>
-                          <strong className="figure">{lek(item.total)}</strong>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </aside>
 
             <section className="ledger">
@@ -1592,6 +1581,13 @@ export default function App() {
                       direction="in"
                     />
                   ))}
+                  {(day.pendingSplits || []).map((split) => (
+                    <PendingSplitRow
+                      key={`pending-split-${split.groupId || split.id}`}
+                      split={split}
+                      categories={data.categories}
+                    />
+                  ))}
                   {day.items.map((tx) => (
                     <TransactionRow
                       key={tx.id}
@@ -1653,6 +1649,7 @@ export default function App() {
             categories={data.categories}
             month={data.month}
             income={data.income}
+            nextIncome={data.nextIncome}
             earlyWage={data.earlyWage || 0}
             canClaimEarlyWage={Boolean(data.canClaimEarlyWage)}
             closed={Boolean(data.closed)}
@@ -2293,11 +2290,6 @@ function SearchPanel({
                         <div>
                           <h4>{item.description}</h4>
                           <p className="meta">
-                            {item.people?.length > 0 && (
-                              <span className="tag">
-                                {item.people.join(", ")}
-                              </span>
-                            )}
                             {item.fixed && (
                               <span className="tag">fixed payment</span>
                             )}
@@ -2953,6 +2945,9 @@ function UserMenu({
   }, [open, onClose]);
 
   const color = avatarColor(user.id);
+  const firstName = String(user.name || "").trim().split(/\s+/)[0] || "";
+  const shortName =
+    firstName.length > 8 ? `${firstName.slice(0, 8)}…` : firstName;
 
   return (
     <div className={open ? "user-menu open" : "user-menu"}>
@@ -2966,7 +2961,11 @@ function UserMenu({
       >
         {user.initial}
       </button>
-      <small className="user-menu-name">{user.name}</small>
+      {shortName ? (
+        <small className="user-menu-name" title={user.name}>
+          {shortName}
+        </small>
+      ) : null}
       {open && (
         <div className="user-menu-panel" role="menu">
           <div className="user-menu-head">
@@ -3589,1024 +3588,6 @@ function MonthList({ data, onOpen }) {
   );
 }
 
-const SHORT_MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-function formatAddDate(iso) {
-  const [year, month, day] = iso.split("-").map(Number);
-  return `${SHORT_MONTHS[month - 1]} ${day}, ${year}`;
-}
-
-function clampDateToMonth(iso, monthKey) {
-  const bounds = monthDayBounds(monthKey);
-  if (!iso) return defaultDateInMonth(monthKey);
-  if (iso < bounds.min) return bounds.min;
-  if (iso > bounds.max) return bounds.max;
-  return iso;
-}
-
-function ScanInvoiceModal({
-  userId,
-  categories,
-  monthKey,
-  onClose,
-  onSaved,
-  onError,
-}) {
-  const [phase, setPhase] = useState("scan");
-  const [paste, setPaste] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [camError, setCamError] = useState("");
-  const [camReady, setCamReady] = useState(false);
-  const [camKey, setCamKey] = useState(0);
-  const [draft, setDraft] = useState(null);
-  const [fixed, setFixed] = useState(false);
-  const [showAllCats, setShowAllCats] = useState(false);
-  const [quickSlugs] = useState(() =>
-    readQuickCategorySlugs(userId, categories),
-  );
-  const dateRef = useRef(null);
-  const scannerRef = useRef(null);
-  const handledRef = useRef(false);
-
-  useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    function onKey(event) {
-      if (event.key === "Escape" && !saving && !loading) onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = previous;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose, saving, loading]);
-
-  useEffect(() => {
-    if (phase !== "scan") return undefined;
-    handledRef.current = false;
-    setCamReady(false);
-    setCamError("");
-    let scanner;
-    let cancelled = false;
-
-    (async () => {
-      try {
-        scanner = new Html5Qrcode("fiscal-qr-reader", { verbose: false });
-        scannerRef.current = scanner;
-        await scanner.start(
-          { facingMode: "environment" },
-          {
-            fps: 8,
-            qrbox: { width: 220, height: 220 },
-            aspectRatio: 1,
-          },
-          async (decoded) => {
-            if (handledRef.current || cancelled) return;
-            handledRef.current = true;
-            try {
-              await scanner.stop();
-            } catch {
-              /* already stopped */
-            }
-            await lookup(decoded);
-          },
-        );
-        if (!cancelled) {
-          setCamError("");
-          setCamReady(true);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setCamReady(false);
-          setCamError(
-            err?.message?.includes("Permission")
-              ? "Camera permission is needed, or paste the invoice link below."
-              : "Camera is unavailable here. Paste the invoice link below.",
-          );
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      setCamReady(false);
-      const active = scannerRef.current;
-      scannerRef.current = null;
-      if (active?.isScanning) {
-        active.stop().catch(() => {});
-      }
-    };
-  }, [phase, camKey]);
-
-  async function lookup(raw) {
-    setLoading(true);
-    setCamError("");
-    try {
-      const invoice = await scanInvoice(raw);
-      setDraft({
-        description: invoice.description,
-        amount: String(invoice.amount),
-        category: invoice.category || "other",
-        spentOn: clampDateToMonth(invoice.spentOn, monthKey),
-        seller: invoice.seller,
-        invoiceNumber: invoice.invoiceNumber,
-        items: invoice.items || [],
-      });
-      setPhase("review");
-      onError("");
-    } catch (err) {
-      handledRef.current = false;
-      setPhase("scan");
-      setCamKey((value) => value + 1);
-      setCamError(err.message);
-      onError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function onSubmit(event) {
-    event.preventDefault();
-    const parsed = parseMoney(draft.amount);
-    if (!parsed) {
-      onError("Enter an amount.");
-      return;
-    }
-    const selected = categories.find((item) => item.slug === draft.category);
-    const note =
-      draft.description.trim() ||
-      selected?.name ||
-      draft.category ||
-      "Other";
-    setSaving(true);
-    try {
-      onSaved(
-        await createTransaction({
-          amount: parsed,
-          description: note,
-          category: draft.category,
-          spentOn: draft.spentOn,
-          fixed,
-        }),
-      );
-      onError("");
-    } catch (err) {
-      onError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function openDatePicker() {
-    const input = dateRef.current;
-    if (!input) return;
-    if (typeof input.showPicker === "function") {
-      try {
-        input.showPicker();
-        return;
-      } catch {
-        /* fall through */
-      }
-    }
-    input.focus();
-    input.click();
-  }
-
-  const bounds = monthDayBounds(monthKey);
-  const bySlug = useMemo(
-    () => new Map(categories.map((item) => [item.slug, item])),
-    [categories],
-  );
-  const quickCategories = useMemo(
-    () => quickSlugs.map((slug) => bySlug.get(slug)).filter(Boolean),
-    [bySlug, quickSlugs],
-  );
-  const moreCategories = useMemo(() => {
-    const quick = new Set(quickSlugs);
-    return categories.filter((item) => !quick.has(item.slug));
-  }, [categories, quickSlugs]);
-  const visibleCategories = showAllCats
-    ? [...quickCategories, ...moreCategories]
-    : quickCategories;
-  const selectedCategory = draft
-    ? bySlug.get(draft.category)
-    : null;
-
-  useEffect(() => {
-    if (!draft || showAllCats) return;
-    if (quickSlugs.includes(draft.category)) return;
-    if (moreCategories.some((item) => item.slug === draft.category)) {
-      setShowAllCats(true);
-    }
-  }, [draft, moreCategories, quickSlugs, showAllCats]);
-
-  return (
-    <div
-      className="modal-back add-back"
-      onClick={() => !loading && !saving && onClose()}
-    >
-      <div
-        className="modal add-sheet scan-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="scan-invoice-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        {phase === "scan" && (
-          <>
-            <div className="add-sheet-head">
-              <div className="add-sheet-titles">
-                <h2 id="scan-invoice-title">Scan fiscal QR</h2>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close"
-                disabled={loading || saving}
-                onClick={onClose}
-              >
-                ×
-              </button>
-            </div>
-            <div className="scan-body">
-              {camError || !camReady ? (
-                <p className="hint">
-                  {camError
-                    ? "Paste the verify link from a Tatime fiscal invoice."
-                    : "Checking camera… You can also paste the verify link below."}
-                </p>
-              ) : (
-                <>
-                  <p className="hint scan-hint-mobile">
-                    Point the camera at the QR on a Tatime fiscal invoice.
-                  </p>
-                  <p className="hint scan-hint-desktop">
-                    Point the camera at the QR on a Tatime fiscal invoice, or
-                    paste the verify link.
-                  </p>
-                </>
-              )}
-              <div
-                id="fiscal-qr-reader"
-                className={
-                  camReady ? "scan-camera scan-camera-on" : "scan-camera"
-                }
-                key={camKey}
-                aria-hidden={!camReady}
-              />
-              {loading && <p className="hint">Reading invoice…</p>}
-              {camError && (
-                <p className="banner" role="alert">
-                  {camError}
-                </p>
-              )}
-              <label className="scan-paste">
-                Invoice link
-                <textarea
-                  rows={3}
-                  value={paste}
-                  placeholder="https://efiskalizimi-app.tatime.gov.al/invoice-check/#/verify?iic=…"
-                  onChange={(event) => setPaste(event.target.value)}
-                />
-              </label>
-              <div className="editor-actions">
-                <button
-                  className="btn primary scan-paste-action"
-                  type="button"
-                  disabled={loading || !paste.trim()}
-                  onClick={() => lookup(paste)}
-                >
-                  {loading ? "Reading…" : "Read link"}
-                </button>
-                <button className="btn" type="button" onClick={onClose}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-
-        {phase === "review" && draft && (
-          <form className="editor add-form" onSubmit={onSubmit}>
-            <div className="add-sheet-head">
-              <div className="add-sheet-titles">
-                <h2 id="scan-invoice-title">Confirm expense</h2>
-                {draft.seller ? (
-                  <p className="hint add-scan-seller">From {draft.seller}</p>
-                ) : null}
-              </div>
-              <div className="add-head-meta">
-                <button
-                  type="button"
-                  className="add-date-btn"
-                  onClick={openDatePicker}
-                  aria-label={`Date ${formatAddDate(draft.spentOn)}. Change date`}
-                >
-                  <span className="add-date-ico" aria-hidden="true">
-                    ▤
-                  </span>
-                  <span>{formatAddDate(draft.spentOn)}</span>
-                  <span className="add-date-edit" aria-hidden="true">
-                    ✎
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
-                  aria-pressed={fixed}
-                  onClick={() => setFixed((value) => !value)}
-                >
-                  Fixed
-                </button>
-              </div>
-              <input
-                ref={dateRef}
-                className="add-date-input"
-                type="date"
-                min={bounds.min}
-                max={bounds.max}
-                value={draft.spentOn}
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(event) =>
-                  setDraft({ ...draft, spentOn: event.target.value })
-                }
-              />
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close"
-                disabled={saving}
-                onClick={onClose}
-              >
-                ×
-              </button>
-            </div>
-
-            <label className="add-amount">
-              Amount
-              <input
-                value={draft.amount}
-                inputMode="numeric"
-                autoFocus
-                onChange={(event) =>
-                  setDraft({ ...draft, amount: event.target.value })
-                }
-              />
-            </label>
-
-            <div className="add-cats-block">
-              <div className="add-cats-head">
-                <span>Category</span>
-              </div>
-              <div className="add-cats" role="group" aria-label="Category">
-                {visibleCategories.map((item) => {
-                  const on = draft.category === item.slug;
-                  return (
-                    <button
-                      key={item.slug}
-                      type="button"
-                      className={on ? "add-cat on" : "add-cat"}
-                      aria-pressed={on}
-                      onClick={() =>
-                        setDraft({ ...draft, category: item.slug })
-                      }
-                    >
-                      <span
-                        className="add-cat-dot"
-                        style={{
-                          background: `${item.color}22`,
-                          color: item.color,
-                        }}
-                        aria-hidden="true"
-                      >
-                        <span style={{ background: item.color }} />
-                      </span>
-                      {item.name}
-                      {on ? (
-                        <span className="add-cat-check" aria-hidden="true">
-                          ✓
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-                {!showAllCats && moreCategories.length > 0 ? (
-                  <button
-                    type="button"
-                    className="add-cat add-cat-more"
-                    onClick={() => setShowAllCats(true)}
-                    aria-label="More categories"
-                  >
-                    <span className="add-cat-dot more" aria-hidden="true">
-                      ···
-                    </span>
-                    More
-                  </button>
-                ) : null}
-              </div>
-              <div className="add-cats-tools">
-                {moreCategories.length > 0 ? (
-                  <button
-                    type="button"
-                    className="add-cats-all"
-                    onClick={() => setShowAllCats((open) => !open)}
-                  >
-                    {showAllCats ? "Less" : "All categories"}
-                    <span aria-hidden="true">
-                      {showAllCats ? " ↑" : " ›"}
-                    </span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            <label className="add-note">
-              What it was
-              <input
-                value={draft.description}
-                placeholder={
-                  selectedCategory?.name
-                    ? `optional · ${selectedCategory.name}`
-                    : "optional"
-                }
-                onChange={(event) =>
-                  setDraft({ ...draft, description: event.target.value })
-                }
-              />
-            </label>
-
-            {draft.items?.length > 1 && (
-              <ul className="scan-items">
-                {draft.items.map((item, index) => (
-                  <li key={`${item.name}-${index}`}>
-                    <span>{item.name}</span>
-                    <strong>{lek(item.amount)}</strong>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <button
-              className="btn primary add-submit"
-              type="submit"
-              disabled={saving}
-            >
-              <BusyLabel busy={saving}>Add expense</BusyLabel>
-            </button>
-            <button
-              className="btn add-scan-again"
-              type="button"
-              disabled={saving}
-              onClick={() => {
-                setDraft(null);
-                setFixed(false);
-                setShowAllCats(false);
-                setCamKey((value) => value + 1);
-                setPhase("scan");
-              }}
-            >
-              Scan again
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function AddExpenseModal({
-  userId,
-  categories,
-  monthKey,
-  onClose,
-  onSaved,
-  onError,
-}) {
-  const [flash, setFlash] = useState("");
-
-  useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    function onKey(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = previous;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!flash) return undefined;
-    const id = setTimeout(() => setFlash(""), 1600);
-    return () => clearTimeout(id);
-  }, [flash]);
-
-  return (
-    <div className="modal-back add-back" onClick={onClose}>
-      <div
-        className="modal add-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="add-expense-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <AddForm
-          userId={userId}
-          categories={categories}
-          monthKey={monthKey}
-          onClose={onClose}
-          onSaved={onSaved}
-          flash={flash}
-          onAdded={(amount) => setFlash(`Added ${lek(amount)}`)}
-          onError={onError}
-        />
-      </div>
-    </div>
-  );
-}
-
-function AddForm({
-  userId,
-  categories,
-  monthKey,
-  onClose,
-  onSaved,
-  flash,
-  onAdded,
-  onError,
-}) {
-  const bounds = monthDayBounds(monthKey);
-  const amountRef = useRef(null);
-  const dateRef = useRef(null);
-  const [amount, setAmount] = useState("");
-  const [description, setDescription] = useState("");
-  const [category, setCategory] = useState(
-    () =>
-      categories.find((item) => item.slug === "other")?.slug ||
-      categories[0]?.slug ||
-      "other",
-  );
-  const [spentOn, setSpentOn] = useState(() => defaultDateInMonth(monthKey));
-  const [fixed, setFixed] = useState(false);
-  const [touched, setTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [showAllCats, setShowAllCats] = useState(false);
-  const [editingQuick, setEditingQuick] = useState(false);
-  const [quickSlugs, setQuickSlugs] = useState(() =>
-    readQuickCategorySlugs(userId, categories),
-  );
-  const [dragSlug, setDragSlug] = useState(null);
-  const [overSlug, setOverSlug] = useState(null);
-  const dragSlugRef = useRef(null);
-
-  const bySlug = useMemo(
-    () => new Map(categories.map((item) => [item.slug, item])),
-    [categories],
-  );
-
-  const quickCategories = useMemo(
-    () => quickSlugs.map((slug) => bySlug.get(slug)).filter(Boolean),
-    [bySlug, quickSlugs],
-  );
-
-  const moreCategories = useMemo(() => {
-    const quick = new Set(quickSlugs);
-    return categories.filter((item) => !quick.has(item.slug));
-  }, [categories, quickSlugs]);
-
-  const visibleCategories =
-    showAllCats || editingQuick
-      ? [...quickCategories, ...moreCategories]
-      : quickCategories;
-
-  const selectedCategory = bySlug.get(category);
-
-  useEffect(() => {
-    setQuickSlugs(readQuickCategorySlugs(userId, categories));
-  }, [userId, categories]);
-
-  useEffect(() => {
-    if (touched || !description.trim()) return undefined;
-    const handle = setTimeout(() => {
-      suggest(description)
-        .then((result) => setCategory(result.category))
-        .catch(() => {});
-    }, 180);
-    return () => clearTimeout(handle);
-  }, [description, touched]);
-
-  useEffect(() => {
-    if (showAllCats || editingQuick) return;
-    if (quickSlugs.includes(category)) return;
-    if (moreCategories.some((item) => item.slug === category)) {
-      setShowAllCats(true);
-    }
-  }, [category, editingQuick, moreCategories, quickSlugs, showAllCats]);
-
-  function persistQuick(next) {
-    const cleaned = next.filter((slug) => bySlug.has(slug)).slice(0, 8);
-    setQuickSlugs(cleaned);
-    writeQuickCategorySlugs(userId, cleaned);
-    return cleaned;
-  }
-
-  function pickCategory(slug) {
-    if (editingQuick) return;
-    setTouched(true);
-    setCategory(slug);
-  }
-
-  function reorderQuick(fromSlug, toSlug) {
-    if (!fromSlug || !toSlug || fromSlug === toSlug) return;
-    setQuickSlugs((prev) => {
-      const from = prev.indexOf(fromSlug);
-      const to = prev.indexOf(toSlug);
-      if (from < 0 || to < 0 || from === to) return prev;
-      const next = [...prev];
-      const [item] = next.splice(from, 1);
-      next.splice(to, 0, item);
-      writeQuickCategorySlugs(userId, next);
-      return next;
-    });
-  }
-
-  function toggleQuick(slug) {
-    if (quickSlugs.includes(slug)) {
-      if (quickSlugs.length <= 1) return;
-      persistQuick(quickSlugs.filter((item) => item !== slug));
-      return;
-    }
-    if (quickSlugs.length >= 8) return;
-    persistQuick([...quickSlugs, slug]);
-  }
-
-  function onQuickDragStart(event, slug) {
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragSlugRef.current = slug;
-    setDragSlug(slug);
-    setOverSlug(slug);
-  }
-
-  function onQuickDragMove(event) {
-    const from = dragSlugRef.current;
-    if (!from) return;
-    const node = document.elementFromPoint(event.clientX, event.clientY);
-    const chip = node?.closest?.("[data-quick-slug]");
-    const slug = chip?.getAttribute("data-quick-slug");
-    if (!slug) return;
-    setOverSlug(slug);
-    if (slug !== from) reorderQuick(from, slug);
-  }
-
-  function onQuickDragEnd() {
-    dragSlugRef.current = null;
-    setDragSlug(null);
-    setOverSlug(null);
-  }
-
-  function openDatePicker() {
-    const input = dateRef.current;
-    if (!input) return;
-    if (typeof input.showPicker === "function") {
-      try {
-        input.showPicker();
-        return;
-      } catch {
-        // fall through to focus/click
-      }
-    }
-    input.focus();
-    input.click();
-  }
-
-  async function onSubmit(event) {
-    event.preventDefault();
-    if (editingQuick) return;
-    const parsed = parseMoney(amount);
-    if (!parsed) {
-      onError("Enter an amount.");
-      return;
-    }
-    const note =
-      description.trim() || selectedCategory?.name || category || "Other";
-    setSaving(true);
-    try {
-      onSaved(
-        await createTransaction({
-          amount: parsed,
-          description: note,
-          category,
-          spentOn,
-          fixed,
-        }),
-      );
-      onError("");
-      onAdded?.(parsed);
-      setAmount("");
-      setDescription("");
-      setTouched(false);
-      requestAnimationFrame(() => amountRef.current?.focus());
-    } catch (err) {
-      onError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <form className="editor add-form" onSubmit={onSubmit}>
-      <div className="add-sheet-head">
-        <div className="add-sheet-titles">
-          <h2 id="add-expense-title">Add expense</h2>
-          {flash ? <p className="add-flash">{flash}</p> : null}
-        </div>
-        <div className="add-head-meta">
-          <button
-            type="button"
-            className="add-date-btn"
-            onClick={openDatePicker}
-            aria-label={`Date ${formatAddDate(spentOn)}. Change date`}
-          >
-            <span className="add-date-ico" aria-hidden="true">
-              ▤
-            </span>
-            <span>{formatAddDate(spentOn)}</span>
-            <span className="add-date-edit" aria-hidden="true">
-              ✎
-            </span>
-          </button>
-          <button
-            type="button"
-            className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
-            aria-pressed={fixed}
-            onClick={() => setFixed((value) => !value)}
-          >
-            Fixed
-          </button>
-        </div>
-        <input
-          ref={dateRef}
-          className="add-date-input"
-          type="date"
-          min={bounds.min}
-          max={bounds.max}
-          value={spentOn}
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(event) => setSpentOn(event.target.value)}
-        />
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close"
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </div>
-
-      <label className="add-amount">
-        Amount
-        <input
-          ref={amountRef}
-          value={amount}
-          inputMode="numeric"
-          placeholder="1 500"
-          autoFocus
-          onChange={(event) => setAmount(event.target.value)}
-        />
-      </label>
-
-      <div className="add-cats-block">
-        <div className="add-cats-head">
-          <span>Category</span>
-          {editingQuick ? (
-            <button
-              type="button"
-              className="add-cats-all"
-              onClick={() => setEditingQuick(false)}
-            >
-              Done
-            </button>
-          ) : null}
-        </div>
-        {editingQuick ? (
-          <>
-            <p className="hint add-cats-hint">
-              Drag to rank · tap to pin or unpin · up to 8
-            </p>
-            <div
-              className={
-                dragSlug
-                  ? "add-cats add-cats-quick is-dragging"
-                  : "add-cats add-cats-quick"
-              }
-              role="list"
-              aria-label="Quick categories"
-            >
-              {quickCategories.map((item) => {
-                const dragging = dragSlug === item.slug;
-                const over =
-                  overSlug === item.slug && dragSlug && dragSlug !== item.slug;
-                return (
-                  <div
-                    key={item.slug}
-                    role="listitem"
-                    data-quick-slug={item.slug}
-                    className={[
-                      "add-cat",
-                      "on",
-                      "add-cat-drag",
-                      dragging ? "dragging" : "",
-                      over ? "drag-over" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  >
-                    <button
-                      type="button"
-                      className="add-cat-handle"
-                      aria-label={`Drag ${item.name}`}
-                      onPointerDown={(event) =>
-                        onQuickDragStart(event, item.slug)
-                      }
-                      onPointerMove={onQuickDragMove}
-                      onPointerUp={onQuickDragEnd}
-                      onPointerCancel={onQuickDragEnd}
-                    >
-                      ⠿
-                    </button>
-                    <span
-                      className="add-cat-dot"
-                      style={{
-                        background: `${item.color}22`,
-                        color: item.color,
-                      }}
-                      aria-hidden="true"
-                    >
-                      <span style={{ background: item.color }} />
-                    </span>
-                    <span className="add-cat-name">{item.name}</span>
-                    <button
-                      type="button"
-                      className="add-cat-unpin"
-                      aria-label={`Unpin ${item.name}`}
-                      disabled={quickSlugs.length <= 1}
-                      onClick={() => toggleQuick(item.slug)}
-                    >
-                      ×
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            {moreCategories.length > 0 ? (
-              <div className="add-cats-more-block">
-                <span className="add-cats-more-label">Tap to pin</span>
-                <div
-                  className="add-cats"
-                  role="group"
-                  aria-label="More categories"
-                >
-                  {moreCategories.map((item) => (
-                    <button
-                      key={item.slug}
-                      type="button"
-                      className="add-cat"
-                      disabled={quickSlugs.length >= 8}
-                      onClick={() => toggleQuick(item.slug)}
-                    >
-                      <span
-                        className="add-cat-dot"
-                        style={{
-                          background: `${item.color}22`,
-                          color: item.color,
-                        }}
-                        aria-hidden="true"
-                      >
-                        <span style={{ background: item.color }} />
-                      </span>
-                      {item.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <div className="add-cats" role="group" aria-label="Category">
-              {visibleCategories.map((item) => {
-                const on = category === item.slug;
-                return (
-                  <button
-                    key={item.slug}
-                    type="button"
-                    className={on ? "add-cat on" : "add-cat"}
-                    aria-pressed={on}
-                    onClick={() => pickCategory(item.slug)}
-                  >
-                    <span
-                      className="add-cat-dot"
-                      style={{
-                        background: `${item.color}22`,
-                        color: item.color,
-                      }}
-                      aria-hidden="true"
-                    >
-                      <span style={{ background: item.color }} />
-                    </span>
-                    {item.name}
-                    {on ? (
-                      <span className="add-cat-check" aria-hidden="true">
-                        ✓
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-              {!showAllCats && moreCategories.length > 0 ? (
-                <button
-                  type="button"
-                  className="add-cat add-cat-more"
-                  onClick={() => setShowAllCats(true)}
-                  aria-label="More categories"
-                >
-                  <span className="add-cat-dot more" aria-hidden="true">
-                    ···
-                  </span>
-                  More
-                </button>
-              ) : null}
-            </div>
-            <div className="add-cats-tools">
-              <button
-                type="button"
-                className="add-cats-all"
-                onClick={() => {
-                  setEditingQuick(true);
-                  setShowAllCats(true);
-                }}
-              >
-                Customize
-              </button>
-              {moreCategories.length > 0 ? (
-                <button
-                  type="button"
-                  className="add-cats-all"
-                  onClick={() => setShowAllCats((open) => !open)}
-                >
-                  {showAllCats ? "Less" : "All categories"}
-                  <span aria-hidden="true">{showAllCats ? " ↑" : " ›"}</span>
-                </button>
-              ) : null}
-            </div>
-          </>
-        )}
-      </div>
-
-      <label className="add-note">
-        What it was
-        <input
-          value={description}
-          placeholder={
-            selectedCategory?.name
-              ? `optional · ${selectedCategory.name}`
-              : "optional"
-          }
-          onChange={(event) => setDescription(event.target.value)}
-        />
-      </label>
-
-      <button
-        className="btn primary add-submit"
-        type="submit"
-        disabled={saving || editingQuick}
-      >
-        <BusyLabel busy={saving}>Add expense</BusyLabel>
-      </button>
-    </form>
-  );
-}
-
 function SavingsLedgerRow({ entry, direction }) {
   const isOut = direction === "out";
   return (
@@ -4869,18 +3850,15 @@ function TransactionRow({
         <div>
           <h4>{tx.description}</h4>
           <p className="meta">
-            {tx.category === "people"
-              ? tx.people.map((name) => (
-                  <span className="tag" key={name}>
-                    {name}
-                  </span>
-                ))
-              : tx.people.map((name) => (
-                  <span className="tag" key={name}>
-                    with {name}
-                  </span>
-                ))}
             {tx.fixed && <span className="tag">fixed payment</span>}
+            {tx.split?.with?.length ? (
+              <span className="tag">
+                split with {tx.split.with.join(", ")}
+              </span>
+            ) : null}
+            {tx.split?.amountTotal ? (
+              <span className="tag">bill {lek(tx.split.amountTotal)}</span>
+            ) : null}
           </p>
         </div>
         <div className="row-side">
@@ -5041,6 +4019,7 @@ function ConfigPanel({
   categories,
   month,
   income,
+  nextIncome = null,
   earlyWage = 0,
   canClaimEarlyWage = false,
   closed = false,
@@ -5068,6 +4047,8 @@ function ConfigPanel({
   const [incomeOpen, setIncomeOpen] = useState(false);
   const [incomeValue, setIncomeValue] = useState(String(income ?? 0));
   const [incomeSaving, setIncomeSaving] = useState(false);
+  const [confirmIncome, setConfirmIncome] = useState(false);
+  const [pendingIncome, setPendingIncome] = useState(null);
   const [earlyWageSaving, setEarlyWageSaving] = useState(false);
   const [confirmEarlyWage, setConfirmEarlyWage] = useState(false);
   const [savingsOpen, setSavingsOpen] = useState(false);
@@ -5312,10 +4293,32 @@ function ConfigPanel({
       onError("Enter the income as a whole number.");
       return;
     }
+    if (!closed) {
+      setPendingIncome(amount);
+      setConfirmIncome(true);
+      return;
+    }
     setIncomeSaving(true);
     try {
       onSaved(await saveIncome(month, amount));
       setIncomeOpen(false);
+      onError("");
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setIncomeSaving(false);
+    }
+  }
+
+  async function onConfirmIncomeNext() {
+    if (pendingIncome == null) return;
+    setIncomeSaving(true);
+    try {
+      onSaved(await saveIncome(month, pendingIncome, { scheduleNext: true }));
+      setConfirmIncome(false);
+      setPendingIncome(null);
+      setIncomeOpen(false);
+      setIncomeValue(String(income ?? 0));
       onError("");
     } catch (err) {
       onError(err.message);
@@ -5346,6 +4349,9 @@ function ConfigPanel({
         <p className="hint">
           Monthly income for {formatMonth(month)}. This is the base of your Left
           card.
+          {!closed
+            ? " Changes apply from next month."
+            : ""}
         </p>
         {incomeOpen ? (
           <form
@@ -5366,7 +4372,9 @@ function ConfigPanel({
               type="submit"
               disabled={incomeSaving}
             >
-              <BusyLabel busy={incomeSaving}>Save</BusyLabel>
+              <BusyLabel busy={incomeSaving}>
+                {closed ? "Save" : "Continue"}
+              </BusyLabel>
             </button>
             <button
               className="btn"
@@ -5395,6 +4403,11 @@ function ConfigPanel({
             </button>
           </div>
         )}
+        {!closed && nextIncome != null ? (
+          <p className="hint income-next-note">
+            From {formatMonth(shiftMonth(month, 1))}: {lek(nextIncome)}.
+          </p>
+        ) : null}
         {!closed && (canClaimEarlyWage || earlyWage > 0) && (
           <div className="early-wage-row">
             {earlyWage > 0 ? (
@@ -5866,6 +4879,23 @@ function ConfigPanel({
           <BusyLabel busy={deleting}>Delete account</BusyLabel>
         </button>
       </div>
+
+      {confirmIncome && pendingIncome != null && (
+        <ConfirmModal
+          title="Use this income next month?"
+          message={`Keep this month at ${lek(income || 0)}. Start ${formatMonth(shiftMonth(month, 1))} with ${lek(pendingIncome)}?`}
+          confirmLabel="Yes"
+          cancelLabel="No"
+          confirmClassName="btn primary"
+          busy={incomeSaving}
+          onConfirm={onConfirmIncomeNext}
+          onCancel={() => {
+            if (incomeSaving) return;
+            setConfirmIncome(false);
+            setPendingIncome(null);
+          }}
+        />
+      )}
 
       {confirmEarlyWage && (
         <ConfirmModal
