@@ -921,20 +921,30 @@ export default function App() {
     );
   }, [savingsEntries, data?.month]);
 
+  const savingsMonthTotal = useMemo(
+    () =>
+      savingsMonthDeposits.reduce(
+        (sum, entry) => sum + (Number(entry.amount) || 0),
+        0,
+      ),
+    [savingsMonthDeposits],
+  );
+
   const displayCategories = useMemo(() => {
     if (!data) return [];
     const base = data.categories.map((item) => ({ ...item }));
-    if (savingsTotal > 0) {
+    // Only show Savings on months that actually moved money into savings.
+    if (savingsMonthTotal > 0) {
       base.push({
         ...SAVINGS_CATEGORY,
-        total: savingsTotal,
-        count: savingsMonthDeposits.length || 1,
+        total: savingsMonthTotal,
+        count: savingsMonthDeposits.length,
       });
     }
     return base;
-  }, [data, savingsTotal, savingsMonthDeposits.length]);
+  }, [data, savingsMonthTotal, savingsMonthDeposits.length]);
 
-  const categorySpent = (data?.spent || 0) + savingsTotal;
+  const categorySpent = (data?.spent || 0) + savingsMonthTotal;
 
   const effectiveRemaining = data
     ? data.remaining - savingsFlow.monthIn + savingsFlow.monthOut
@@ -998,7 +1008,7 @@ export default function App() {
   ]);
 
   const visibleSpent = savingsOnly
-    ? savingsTotal
+    ? savingsMonthTotal
     : filtered.reduce((sum, tx) => sum + tx.amount, 0);
 
   async function onFixedChange(tx, fixed) {
