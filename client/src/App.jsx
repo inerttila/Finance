@@ -182,6 +182,7 @@ function formatPct(value) {
 }
 
 const DEFAULT_SITE_TITLE = "Added money";
+const MAX_SITE_MONEY = 100_000_000;
 
 const SAVINGS_CATEGORY = {
   slug: "__savings",
@@ -202,36 +203,6 @@ function normalizeSiteEntry(entry, month) {
   };
 }
 
-function readSiteEntries(userId, month, fallbackAmount = 0) {
-  try {
-    const raw = localStorage.getItem(siteEntriesKey(userId, month));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed.map((entry) => normalizeSiteEntry(entry, month));
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  if (fallbackAmount > 0) {
-    const seeded = [
-      normalizeSiteEntry(
-        {
-          id: "seed",
-          title: DEFAULT_SITE_TITLE,
-          amount: fallbackAmount,
-          date: defaultDateInMonth(month),
-        },
-        month,
-      ),
-    ];
-    writeSiteEntries(userId, month, seeded);
-    return seeded;
-  }
-  return [];
-}
-
 function writeSiteEntries(userId, month, entries) {
   localStorage.setItem(siteEntriesKey(userId, month), JSON.stringify(entries));
 }
@@ -240,9 +211,51 @@ function siteEntriesTotal(entries) {
   return entries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 }
 
-function addSiteEntry(userId, month, title, amount, date, fallbackAmount = 0) {
+function clearSiteEntries(userId, month) {
+  localStorage.removeItem(siteEntriesKey(userId, month));
+}
+
+function seedSiteEntries(userId, month, amount) {
+  const seeded = [
+    normalizeSiteEntry(
+      {
+        id: "seed",
+        title: DEFAULT_SITE_TITLE,
+        amount,
+        date: defaultDateInMonth(month),
+      },
+      month,
+    ),
+  ];
+  writeSiteEntries(userId, month, seeded);
+  return seeded;
+}
+
+/** Local breakdown must match the server total; otherwise trust the server. */
+function readSiteEntries(userId, month, fallbackAmount = 0) {
+  const serverTotal = Number(fallbackAmount) || 0;
+  try {
+    const raw = localStorage.getItem(siteEntriesKey(userId, month));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const entries = parsed.map((entry) =>
+          normalizeSiteEntry(entry, month),
+        );
+        if (siteEntriesTotal(entries) === serverTotal) return entries;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  if (serverTotal > 0) return seedSiteEntries(userId, month, serverTotal);
+  clearSiteEntries(userId, month);
+  return [];
+}
+
+function draftAddSiteEntry(userId, month, title, amount, date, fallbackAmount = 0) {
   const entries = readSiteEntries(userId, month, fallbackAmount);
-  const next = [
+  return [
     ...entries,
     normalizeSiteEntry(
       {
@@ -254,13 +267,17 @@ function addSiteEntry(userId, month, title, amount, date, fallbackAmount = 0) {
       month,
     ),
   ];
-  writeSiteEntries(userId, month, next);
-  return next;
 }
 
-function updateSiteEntry(userId, month, entryId, patch, fallbackAmount = 0) {
+function draftUpdateSiteEntry(
+  userId,
+  month,
+  entryId,
+  patch,
+  fallbackAmount = 0,
+) {
   const entries = readSiteEntries(userId, month, fallbackAmount);
-  const next = entries.map((entry) =>
+  return entries.map((entry) =>
     entry.id === entryId
       ? normalizeSiteEntry(
           {
@@ -275,15 +292,22 @@ function updateSiteEntry(userId, month, entryId, patch, fallbackAmount = 0) {
         )
       : entry,
   );
-  writeSiteEntries(userId, month, next);
-  return next;
 }
 
-function deleteSiteEntry(userId, month, entryId, fallbackAmount = 0) {
-  const entries = readSiteEntries(userId, month, fallbackAmount);
-  const next = entries.filter((entry) => entry.id !== entryId);
-  writeSiteEntries(userId, month, next);
-  return next;
+function draftDeleteSiteEntry(userId, month, entryId, fallbackAmount = 0) {
+  return readSiteEntries(userId, month, fallbackAmount).filter(
+    (entry) => entry.id !== entryId,
+  );
+}
+
+function parseSiteAmount(value) {
+  const text = String(value ?? "").trim().replace(/\s/g, "");
+  if (!/^\d+$/.test(text)) return null;
+  const amount = Number(text);
+  if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_SITE_MONEY) {
+    return null;
+  }
+  return amount;
 }
 
 function savingsKey(userId) {
@@ -547,10 +571,10 @@ export default function App() {
   const [addTarget, setAddTarget] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [scanOpen, setScanOpen] = useState(false);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [loadId, setLoadId] = useState(0);
   const [welcomeName, setWelcomeName] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
+  const [accountAction, setAccountAction] = useState("");
   const [bootReady, setBootReady] = useState(false);
   const [appTab, setAppTab] = useState("home");
   const [heroPrefs, setHeroPrefs] = useState(() =>
@@ -698,7 +722,6 @@ export default function App() {
     setUserId(payload.user.id);
     setMonth(payload.ledger?.month || "");
     setData(payload.ledger);
-    setUserMenuOpen(false);
     setError("");
     clearShowHello();
     setWelcomeName(payload.user.name);
@@ -740,6 +763,7 @@ export default function App() {
   }
 
   async function onSignOut() {
+    setAccountAction("signOut");
     setAuthBusy(true);
     setError("");
     try {
@@ -751,7 +775,6 @@ export default function App() {
       setUsers(null);
       setData(null);
       setMonth("");
-      setUserMenuOpen(false);
       setScreen("auth");
     } catch (err) {
       setError(
@@ -759,6 +782,7 @@ export default function App() {
       );
     } finally {
       setAuthBusy(false);
+      setAccountAction("");
     }
   }
 
@@ -784,9 +808,9 @@ export default function App() {
   }
 
   async function onAccountSettings() {
+    setAccountAction("settings");
     setAuthBusy(true);
     setError("");
-    setUserMenuOpen(false);
     try {
       await hexclave.redirectToAccountSettings();
     } catch (err) {
@@ -796,6 +820,7 @@ export default function App() {
           "Could not open account settings.",
       );
       setAuthBusy(false);
+      setAccountAction("");
     }
   }
 
@@ -894,21 +919,27 @@ export default function App() {
     [savingsMonthDeposits],
   );
 
+  // Net still in savings this month (deposits minus withdrawals).
+  const savingsMonthNet = Math.max(
+    0,
+    savingsFlow.monthIn - savingsFlow.monthOut,
+  );
+
   const displayCategories = useMemo(() => {
     if (!data) return [];
     const base = data.categories.map((item) => ({ ...item }));
-    // Only show Savings on months that actually moved money into savings.
-    if (savingsMonthTotal > 0) {
+    // Only show Savings when something is still in savings for this month.
+    if (savingsMonthNet > 0) {
       base.push({
         ...SAVINGS_CATEGORY,
-        total: savingsMonthTotal,
+        total: savingsMonthNet,
         count: savingsMonthDeposits.length,
       });
     }
     return base;
-  }, [data, savingsMonthTotal, savingsMonthDeposits.length]);
+  }, [data, savingsMonthNet, savingsMonthDeposits.length]);
 
-  const categorySpent = (data?.spent || 0) + savingsMonthTotal;
+  const categorySpent = (data?.spent || 0) + savingsMonthNet;
 
   const effectiveRemaining = data
     ? data.remaining - savingsFlow.monthIn + savingsFlow.monthOut
@@ -1176,18 +1207,7 @@ export default function App() {
     <div className="page page-app">
       <header className={data?.closed ? "top top-past" : "top"}>
         <div className="top-left">
-          {currentUser && (
-            <UserMenu
-              user={currentUser}
-              authLabel={authUser?.primaryEmail || authUser?.displayName || ""}
-              open={userMenuOpen}
-              busy={authBusy}
-              onToggle={() => setUserMenuOpen((value) => !value)}
-              onClose={() => setUserMenuOpen(false)}
-              onAccountSettings={onAccountSettings}
-              onSignOut={onSignOut}
-            />
-          )}
+          {currentUser && <UserBadge user={currentUser} />}
           <div className="brand">
             <img
               className="brand-mark"
@@ -1641,7 +1661,7 @@ export default function App() {
         <section className="tab-panel">
           <TabTitle
             title="Config"
-            copy="Tune Home cards, rename categories, or remove this ledger."
+            copy="Tune Home cards, rename categories, account settings, or remove this ledger."
           />
           <ConfigPanel
             user={currentUser || data.user}
@@ -1658,6 +1678,10 @@ export default function App() {
             pulsePrefs={pulsePrefs}
             savingsEntries={savingsEntries}
             fixedTemplates={data.fixedTemplates || []}
+            accountBusy={authBusy}
+            accountAction={accountAction}
+            onAccountSettings={onAccountSettings}
+            onSignOut={onSignOut}
             onSavingsChange={applyPayload}
             onHeroPref={updateHeroPref}
             onPulsePref={updatePulsePref}
@@ -1693,7 +1717,6 @@ export default function App() {
               } finally {
                 markShowHello();
                 setAuthUser(null);
-                setUserMenuOpen(false);
                 setAuthBusy(false);
                 setScreen("auth");
               }
@@ -2735,7 +2758,7 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
         height="78"
         alt="Net"
       />
-      <section className="start-flow">
+      <section className={step === 2 ? "start-flow start-flow-wide" : "start-flow"}>
       <div className="start-progress" aria-hidden="true">
         {[0, 1, 2].map((index) => (
           <span key={index} className={index <= step ? "on" : ""} />
@@ -2815,83 +2838,85 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
 
         {step === 2 && (
           <div className="start-form">
-            <div className="config-cat-grid start-cat-grid">
-              {categories.map((item, index) => {
-                const editing = editingSlug === item.slug;
-                return (
-                  <div
-                    className={
-                      editing ? "config-cat-card editing" : "config-cat-card"
-                    }
-                    key={item.slug}
-                    style={{ animationDelay: `${index * 40}ms` }}
-                  >
-                    <span
-                      className="swatch"
-                      style={{ background: item.color }}
-                    />
-                    {editing ? (
-                      <input
-                        aria-label={`Name for ${item.name}`}
-                        value={item.name}
-                        autoFocus
-                        onChange={(event) =>
-                          renameCategoryDraft(item.slug, event.target.value)
-                        }
+            <div className="config-block start-cat-block">
+              <div className="config-cat-grid">
+                {categories.map((item, index) => {
+                  const editing = editingSlug === item.slug;
+                  return (
+                    <div
+                      className={
+                        editing ? "config-cat-card editing" : "config-cat-card"
+                      }
+                      key={item.slug}
+                      style={{ animationDelay: `${index * 40}ms` }}
+                    >
+                      <span
+                        className="swatch"
+                        style={{ background: item.color }}
                       />
-                    ) : (
-                      <strong className="config-cat-name">{item.name}</strong>
-                    )}
-                    <div className="config-cat-actions">
                       {editing ? (
-                        <button
-                          className="btn"
-                          type="button"
-                          disabled={!item.name.trim()}
-                          onClick={() => setEditingSlug("")}
-                        >
-                          Save
-                        </button>
+                        <input
+                          aria-label={`Name for ${item.name}`}
+                          value={item.name}
+                          autoFocus
+                          onChange={(event) =>
+                            renameCategoryDraft(item.slug, event.target.value)
+                          }
+                        />
                       ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="icon-btn pen-btn"
-                            aria-label={`Edit ${item.name}`}
-                            onClick={() => setEditingSlug(item.slug)}
-                          >
-                            <PenIcon />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn cat-remove-btn"
-                            aria-label={`Remove ${item.name}`}
-                            disabled={categories.length <= 1}
-                            onClick={() => removeCategoryDraft(item.slug)}
-                          >
-                            ×
-                          </button>
-                        </>
+                        <strong className="config-cat-name">{item.name}</strong>
                       )}
+                      <div className="config-cat-actions">
+                        {editing ? (
+                          <button
+                            className="btn"
+                            type="button"
+                            disabled={!item.name.trim()}
+                            onClick={() => setEditingSlug("")}
+                          >
+                            Save
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="icon-btn pen-btn"
+                              aria-label={`Edit ${item.name}`}
+                              onClick={() => setEditingSlug(item.slug)}
+                            >
+                              <PenIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn cat-remove-btn"
+                              aria-label={`Remove ${item.name}`}
+                              disabled={categories.length <= 1}
+                              onClick={() => removeCategoryDraft(item.slug)}
+                            >
+                              ×
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+              <form
+                className="settings-row add-row config-cat-add"
+                onSubmit={addCategoryDraft}
+              >
+                <input
+                  aria-label="New category"
+                  placeholder="New category"
+                  value={adding}
+                  onChange={(event) => setAdding(event.target.value)}
+                />
+                <button className="btn primary" type="submit">
+                  Add
+                </button>
+              </form>
             </div>
-            <form
-              className="settings-row add-row config-cat-add"
-              onSubmit={addCategoryDraft}
-            >
-              <input
-                aria-label="New category"
-                placeholder="New category"
-                value={adding}
-                onChange={(event) => setAdding(event.target.value)}
-              />
-              <button className="btn primary" type="submit">
-                Add
-              </button>
-            </form>
             {localError && (
               <p className="banner" role="alert">
                 {localError}
@@ -2918,107 +2943,22 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
   );
 }
 
-function UserMenu({
-  user,
-  authLabel,
-  open,
-  busy,
-  onToggle,
-  onClose,
-  onAccountSettings,
-  onSignOut,
-}) {
-  useEffect(() => {
-    if (!open) return undefined;
-    function onDoc(event) {
-      if (!event.target.closest(".user-menu")) onClose();
-    }
-    function onKey(event) {
-      if (event.key === "Escape") onClose();
-    }
-    document.addEventListener("mousedown", onDoc);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, onClose]);
-
+function UserBadge({ user }) {
   const color = avatarColor(user.id);
   const firstName = String(user.name || "").trim().split(/\s+/)[0] || "";
   const shortName =
     firstName.length > 8 ? `${firstName.slice(0, 8)}…` : firstName;
 
   return (
-    <div className={open ? "user-menu open" : "user-menu"}>
-      <button
-        type="button"
-        className="avatar-btn"
-        aria-label={`${user.name} account menu`}
-        aria-expanded={open}
-        onClick={onToggle}
-        style={{ background: color }}
-      >
+    <div className="user-badge" aria-label={user.name}>
+      <span className="avatar" style={{ background: color }}>
         {user.initial}
-      </button>
+      </span>
       {shortName ? (
-        <small className="user-menu-name" title={user.name}>
+        <small className="user-badge-name" title={user.name}>
           {shortName}
         </small>
       ) : null}
-      {open && (
-        <div className="user-menu-panel" role="menu">
-          <div className="user-menu-head">
-            <span className="avatar" style={{ background: color }}>
-              {user.initial}
-            </span>
-            <div className="user-menu-meta">
-              <strong>{user.name}</strong>
-              {authLabel ? <span>{authLabel}</span> : null}
-            </div>
-          </div>
-          <div className="user-menu-divider" />
-          <button
-            type="button"
-            className="user-menu-item"
-            role="menuitem"
-            disabled={busy}
-            onClick={onAccountSettings}
-          >
-            <span className="user-menu-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="16" height="16">
-                <path
-                  fill="currentColor"
-                  d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.2 0-8 2.1-8 4.7V21h16v-2.3c0-2.6-3.8-4.7-8-4.7z"
-                />
-              </svg>
-            </span>
-            Account settings
-          </button>
-          <div className="user-menu-divider" />
-          <button
-            type="button"
-            className="user-menu-item danger"
-            role="menuitem"
-            disabled={busy}
-            onClick={onSignOut}
-          >
-            <span className="user-menu-icon" aria-hidden="true">
-              {busy ? (
-                <SpinnerIcon size={16} />
-              ) : (
-                <svg viewBox="0 0 24 24" width="16" height="16">
-                  <path
-                    fill="currentColor"
-                    d="M10 4v2h8v12h-8v2h10V4H10zm-1.3 5.3L6.4 12l2.3 2.7-1.4 1.2L3.6 12l3.7-3.9 1.4 1.2z"
-                  />
-                </svg>
-              )}
-            </span>
-            Sign out
-          </button>
-        </div>
-      )}
     </div>
   );
 }
@@ -3321,27 +3261,37 @@ function SiteMoneyForm({
 
   async function onSubmit(event) {
     event.preventDefault();
-    const parsed = Number(String(siteValue).replace(/\s/g, ""));
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      onError("Enter a money-in amount greater than zero.");
+    const parsed = parseSiteAmount(siteValue);
+    if (parsed == null) {
+      onError(
+        `Enter a money-in amount from 1 to ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
+      );
       return;
     }
     if (!title.trim()) {
       onError("Give this money-in a title.");
       return;
     }
+    const entries = draftAddSiteEntry(
+      userId,
+      month,
+      title,
+      parsed,
+      spentOn,
+      currentTotal,
+    );
+    const total = siteEntriesTotal(entries);
+    if (total > MAX_SITE_MONEY) {
+      onError(
+        `Money in can’t total more than ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
+      );
+      return;
+    }
     setSaving(true);
     try {
-      const entries = addSiteEntry(
-        userId,
-        month,
-        title,
-        parsed,
-        spentOn,
-        currentTotal,
-      );
-      const total = siteEntriesTotal(entries);
-      onSaved(await saveSiteMoney(month, total));
+      const payload = await saveSiteMoney(month, total);
+      writeSiteEntries(userId, month, entries);
+      onSaved(payload);
       onError("");
     } catch (err) {
       onError(err.message);
@@ -3648,29 +3598,40 @@ function MoneyInRow({
 
   async function onSubmit(event) {
     event.preventDefault();
-    const amount = Number(String(draft.amount).replace(/\s/g, ""));
-    if (!Number.isInteger(amount) || amount <= 0) {
-      onError("Enter a money-in amount greater than zero.");
+    const amount = parseSiteAmount(draft.amount);
+    if (amount == null) {
+      onError(
+        `Enter a money-in amount from 1 to ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
+      );
       return;
     }
     if (!draft.title.trim()) {
       onError("Give this money-in a title.");
       return;
     }
+    const entries = draftUpdateSiteEntry(
+      userId,
+      month,
+      entry.id,
+      {
+        title: draft.title,
+        amount,
+        date: draft.date,
+      },
+      currentTotal,
+    );
+    const total = siteEntriesTotal(entries);
+    if (total > MAX_SITE_MONEY) {
+      onError(
+        `Money in can’t total more than ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
+      );
+      return;
+    }
     setSaving(true);
     try {
-      const entries = updateSiteEntry(
-        userId,
-        month,
-        entry.id,
-        {
-          title: draft.title,
-          amount,
-          date: draft.date,
-        },
-        currentTotal,
-      );
-      onSaved(await saveSiteMoney(month, siteEntriesTotal(entries)));
+      const payload = await saveSiteMoney(month, total);
+      writeSiteEntries(userId, month, entries);
+      onSaved(payload);
       onError("");
     } catch (err) {
       onError(err.message);
@@ -3682,8 +3643,15 @@ function MoneyInRow({
   async function confirmDeleteEntry() {
     setDeleting(true);
     try {
-      const entries = deleteSiteEntry(userId, month, entry.id, currentTotal);
-      onSaved(await saveSiteMoney(month, siteEntriesTotal(entries)));
+      const entries = draftDeleteSiteEntry(
+        userId,
+        month,
+        entry.id,
+        currentTotal,
+      );
+      const payload = await saveSiteMoney(month, siteEntriesTotal(entries));
+      writeSiteEntries(userId, month, entries);
+      onSaved(payload);
       onError("");
       setConfirmDelete(false);
     } catch (err) {
@@ -4028,6 +3996,10 @@ function ConfigPanel({
   pulsePrefs = DEFAULT_PULSE_PREFS,
   savingsEntries = [],
   fixedTemplates: fixedTemplatesProp = [],
+  accountBusy = false,
+  accountAction = "",
+  onAccountSettings,
+  onSignOut,
   onSavingsChange,
   onHeroPref,
   onPulsePref,
@@ -4857,6 +4829,38 @@ function ConfigPanel({
           </button>
         </div>
       </form>
+
+      <section
+        className="config-block config-enter"
+        style={{ animationDelay: "280ms" }}
+      >
+        <h2>Account</h2>
+        <p className="hint">
+          Manage this login, or sign out on this device.
+        </p>
+        <div className="config-account-actions">
+          <button
+            className="btn"
+            type="button"
+            disabled={accountBusy || !onAccountSettings}
+            onClick={onAccountSettings}
+          >
+            <BusyLabel busy={accountBusy && accountAction === "settings"}>
+              Account settings
+            </BusyLabel>
+          </button>
+          <button
+            className="btn"
+            type="button"
+            disabled={accountBusy || !onSignOut}
+            onClick={onSignOut}
+          >
+            <BusyLabel busy={accountBusy && accountAction === "signOut"}>
+              Sign out
+            </BusyLabel>
+          </button>
+        </div>
+      </section>
 
       <div
         className="settings-danger config-enter"

@@ -159,8 +159,9 @@ button {
   gap: 8px;
   border: 1px solid var(--line);
   background: #fffdf8;
-  border-radius: 999px;
-  padding: 8px 12px;
+  border-radius: 12px;
+  padding: 7px 11px;
+  min-height: 36px;
   font-size: var(--text-body);
   font-weight: 600;
   color: var(--ink);
@@ -860,8 +861,7 @@ button {
   display: block;
 }
 
-.avatar,
-.avatar-btn {
+.avatar {
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -872,11 +872,9 @@ button {
   font-weight: 700;
   letter-spacing: 0;
   flex: none;
-}
-
-.user-menu .avatar-btn {
-  width: 40px;
-  height: 40px;
+  box-shadow: 0 8px 20px rgba(70, 48, 20, 0.16);
+  pointer-events: none;
+  user-select: none;
 }
 
 .avatar.sm {
@@ -885,13 +883,7 @@ button {
   font-size: 13px;
 }
 
-.avatar-btn {
-  border: 0;
-  box-shadow: 0 8px 20px rgba(70, 48, 20, 0.16);
-}
-
-.user-menu {
-  position: relative;
+.user-badge {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -899,9 +891,10 @@ button {
   width: 40px;
   flex: none;
   min-width: 0;
+  pointer-events: none;
 }
 
-.user-menu-name {
+.user-badge-name {
   display: block;
   width: 100%;
   max-width: 40px;
@@ -915,122 +908,7 @@ button {
   text-align: center;
 }
 
-.user-menu.open .avatar-btn {
-  box-shadow: 0 0 0 3px rgba(156, 59, 46, 0.18);
-}
-
-.user-menu-panel {
-  position: absolute;
-  top: calc(100% + 10px);
-  left: 0;
-  z-index: 30;
-  width: min(280px, calc(100vw - 48px));
-  padding: 12px;
-  border-radius: 20px;
-  background: rgba(251, 247, 239, 0.96);
-  border: 1px solid var(--line);
-  box-shadow: 0 22px 50px rgba(70, 48, 20, 0.16);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  backdrop-filter: blur(10px);
-  transform-origin: top left;
-  animation: user-menu-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.user-menu-head {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 12px;
-  align-items: center;
-  padding: 6px 6px 10px;
-}
-
-.user-menu-meta {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.user-menu-meta strong {
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1.2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.user-menu-meta span {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.user-menu-divider {
-  height: 1px;
-  margin: 4px 2px;
-  background: var(--line);
-}
-
-.user-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border: 0;
-  background: transparent;
-  border-radius: 12px;
-  padding: 10px 12px;
-  text-align: left;
-  font-weight: 600;
-  min-height: 42px;
-}
-
-.user-menu-item:hover,
-.user-menu-item:focus-visible {
-  background: rgba(34, 30, 24, 0.06);
-}
-
-.user-menu-item.danger {
-  color: var(--red);
-}
-
-.user-menu-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: rgba(34, 30, 24, 0.06);
-  color: var(--ink);
-  flex: 0 0 auto;
-}
-
-.user-menu-item.danger .user-menu-icon {
-  background: rgba(156, 59, 46, 0.1);
-  color: var(--red);
-}
-
-@keyframes user-menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .user-menu-panel {
-    animation: none;
-  }
-
   .config-enter,
   .config-widget,
   .config-cat-card {
@@ -1139,13 +1017,30 @@ button {
   margin-bottom: 12px !important;
 }
 
-.auth-page-panel input,
+.auth-page-panel input:not([data-input-otp]),
 .auth-page-panel [data-slot="input"] {
   border-radius: 999px !important;
   background: #fffdf8 !important;
   border-color: rgba(34, 30, 24, 0.18) !important;
   color: var(--ink) !important;
   min-height: 44px;
+}
+
+/* Hexclave OTP uses a transparent overlay input; pill styles must not paint over the digit slots. */
+.auth-page-panel input[data-input-otp] {
+  border-radius: 0 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+  color: transparent !important;
+  min-height: 0 !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+.auth-page-panel [data-input-otp-container] {
+  width: 100%;
+  justify-content: center;
 }
 
 .hello-screen {
@@ -1223,6 +1118,22 @@ button {
   max-width: 520px;
   margin: 56px auto 0;
   padding: 0 4px 40px;
+}
+
+.start-flow-wide {
+  max-width: min(720px, 100%);
+}
+
+@media (max-width: 860px) {
+  .start-flow {
+    margin-top: 108px;
+  }
+
+  .auth-gate-logo {
+    top: 12px;
+    width: 88px;
+    height: 66px;
+  }
 }
 
 .start-progress {
@@ -1421,13 +1332,21 @@ button {
   font-weight: 500;
 }
 
-.start-cat-grid {
-  margin: 8px 0 16px;
+.start-cat-block {
+  margin: 8px 0 18px;
 }
 
-.start-cat-grid .config-cat-card {
-  opacity: 1;
-  animation: none;
+.start-cat-block .config-cat-grid {
+  margin: 0 0 14px;
+}
+
+.start-cat-block .config-cat-add {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.start-cat-block .settings-row.add-row {
+  margin-bottom: 0;
 }
 
 .user-pick {
@@ -2722,6 +2641,13 @@ button {
   margin-bottom: 14px;
 }
 
+.config-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
 .settings-danger {
   display: flex;
   align-items: center;
@@ -3268,15 +3194,15 @@ button {
     width: 64px;
     height: 48px;
   }
-  .user-menu {
+  .user-badge {
     width: 36px;
   }
-  .user-menu .avatar-btn {
+  .user-badge .avatar {
     width: 36px;
     height: 36px;
     font-size: 14px;
   }
-  .user-menu-name {
+  .user-badge-name {
     display: none;
   }
   .top-actions {

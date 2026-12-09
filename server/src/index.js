@@ -1652,8 +1652,13 @@ app.put("/api/income", async (req, res, next) => {
     if (hasAmount && (!Number.isInteger(amount) || amount < 0 || amount > 100_000_000)) {
       return res.status(400).json({ error: "Enter the net as a whole number." });
     }
-    if (hasSite && (!Number.isInteger(site) || site < 0 || site > 100_000_000)) {
+    if (hasSite && (!Number.isInteger(site) || site < 0)) {
       return res.status(400).json({ error: "Enter the site money as a whole number." });
+    }
+    if (hasSite && site > 100_000_000) {
+      return res.status(400).json({
+        error: "Money in can’t total more than 100 000 000.",
+      });
     }
 
     const existing = await pool.query(
