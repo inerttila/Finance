@@ -1926,16 +1926,62 @@ button {
   letter-spacing: -0.03em;
 }
 
+.balance-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .balance-chart {
   width: 100%;
   height: auto;
   display: block;
+  touch-action: pan-y;
+  cursor: crosshair;
 }
 
 .balance-chart text {
   fill: var(--muted);
   font-size: 12px;
   font-family: Outfit, "Segoe UI", sans-serif;
+}
+
+.balance-chart-y {
+  font-size: 11px;
+}
+
+.balance-chart-callout {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.balance-chart-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: baseline;
+  min-height: 1.4em;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+.balance-chart-meta strong {
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: 650;
+}
+
+.balance-chart-guide {
+  margin-left: auto;
+  opacity: 0.85;
+}
+
+@media (max-width: 620px) {
+  .balance-chart-guide {
+    margin-left: 0;
+    width: 100%;
+  }
 }
 
 .insights {

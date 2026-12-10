@@ -42,14 +42,8 @@ import {
   readQuickCategorySlugs,
   writeQuickCategorySlugs,
 } from "./lib/quickCategories.js";
-import {
-  AddExpenseModal,
-  ScanInvoiceModal,
-} from "./components/AddExpense.jsx";
-import {
-  PendingSplitRow,
-  SplitNotifyBell,
-} from "./components/SplitBill.jsx";
+import { AddExpenseModal, ScanInvoiceModal } from "./components/AddExpense.jsx";
+import { PendingSplitRow, SplitNotifyBell } from "./components/SplitBill.jsx";
 
 const AVATAR_COLORS = [
   "#9c3b2e",
@@ -247,7 +241,9 @@ function draftDeleteSiteEntry(entries, entryId) {
 }
 
 function parseSiteAmount(value) {
-  const text = String(value ?? "").trim().replace(/\s/g, "");
+  const text = String(value ?? "")
+    .trim()
+    .replace(/\s/g, "");
   if (!/^\d+$/.test(text)) return null;
   const amount = Number(text);
   if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_SITE_MONEY) {
@@ -799,7 +795,10 @@ export default function App() {
   const filtersOn = category !== "all" || query.trim() !== "";
 
   const allSiteEntries = useMemo(
-    () => (data?.siteEntries || []).map((entry) => normalizeSiteEntry(entry, data?.month)),
+    () =>
+      (data?.siteEntries || []).map((entry) =>
+        normalizeSiteEntry(entry, data?.month),
+      ),
     [data?.siteEntries, data?.month],
   );
 
@@ -2036,7 +2035,9 @@ function SearchPanel({
   const active = Boolean(needle || category || monthFilter || dayFilter);
   const pendingQuery = draft.trim() !== needle;
   const searching =
-    loading || (pendingQuery && Boolean(draft.trim() || category || monthFilter || dayFilter));
+    loading ||
+    (pendingQuery &&
+      Boolean(draft.trim() || category || monthFilter || dayFilter));
   const selectedName =
     categoryChips.find((item) => item.slug === category)?.name || "";
   const selectedMonthLabel = monthFilter ? formatMonth(monthFilter) : "";
@@ -2049,7 +2050,9 @@ function SearchPanel({
 
   return (
     <section className="search-panel">
-      <label className={searching ? "search-field is-searching" : "search-field"}>
+      <label
+        className={searching ? "search-field is-searching" : "search-field"}
+      >
         <span className="sr-only">Search spending</span>
         <input
           type="search"
@@ -2078,9 +2081,7 @@ function SearchPanel({
               className={on ? "search-cat on" : "search-cat"}
               aria-pressed={on}
               onClick={() =>
-                setDayFilter((current) =>
-                  current === item.id ? "" : item.id,
-                )
+                setDayFilter((current) => (current === item.id ? "" : item.id))
               }
             >
               {item.label}
@@ -2489,48 +2490,48 @@ function AuthGate({ busy, onSignIn, onSignUp }) {
       />
       <section className="start-flow auth-gate">
         <div className="auth-gate-inner">
-        <h1 className="auth-title">
-          <span className="auth-title-line">
-            {"Sign in to your".split(" ").map((word, index) => (
-              <span
-                key={word}
-                className="auth-word"
-                style={{ animationDelay: `${120 + index * 90}ms` }}
-              >
-                {word}
-              </span>
-            ))}
-          </span>
-          <span className="auth-title-line auth-title-rotate-line">
-            <span className="auth-rotate" key={rotateWord}>
-              {rotateWord}
+          <h1 className="auth-title">
+            <span className="auth-title-line">
+              {"Sign in to your".split(" ").map((word, index) => (
+                <span
+                  key={word}
+                  className="auth-word"
+                  style={{ animationDelay: `${120 + index * 90}ms` }}
+                >
+                  {word}
+                </span>
+              ))}
             </span>
-          </span>
-        </h1>
-        <p className="hint auth-gate-copy">
-          Create an account or sign in with email, Google, or GitHub. Your
-          spending stays private to you.
-        </p>
-        <div className="editor-actions auth-gate-actions">
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy}
-            onClick={onSignIn}
-          >
-            <BusyLabel busy={busy}>Sign in</BusyLabel>
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={onSignUp}
-          >
-            Create account
-          </button>
+            <span className="auth-title-line auth-title-rotate-line">
+              <span className="auth-rotate" key={rotateWord}>
+                {rotateWord}
+              </span>
+            </span>
+          </h1>
+          <p className="hint auth-gate-copy">
+            Create an account or sign in with email, Google, or GitHub. Your
+            spending stays private to you.
+          </p>
+          <div className="editor-actions auth-gate-actions">
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy}
+              onClick={onSignIn}
+            >
+              <BusyLabel busy={busy}>Sign in</BusyLabel>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={onSignUp}
+            >
+              Create account
+            </button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
     </>
   );
 }
@@ -2679,194 +2680,203 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
         height="78"
         alt="Net"
       />
-      <section className={step === 2 ? "start-flow start-flow-wide" : "start-flow"}>
-      <div className="start-progress" aria-hidden="true">
-        {[0, 1, 2].map((index) => (
-          <span key={index} className={index <= step ? "on" : ""} />
-        ))}
-      </div>
-      <div
-        key={step}
-        className={dir >= 0 ? "start-step in-right" : "start-step in-left"}
+      <section
+        className={step === 2 ? "start-flow start-flow-wide" : "start-flow"}
       >
-        <p className="eyebrow">
-          {mode === "create" ? "Set up ledger" : "Welcome"}
-        </p>
-        <h1>{titles[step]}</h1>
-        <p className="hint">{hints[step]}</p>
+        <div className="start-progress" aria-hidden="true">
+          {[0, 1, 2].map((index) => (
+            <span key={index} className={index <= step ? "on" : ""} />
+          ))}
+        </div>
+        <div
+          key={step}
+          className={dir >= 0 ? "start-step in-right" : "start-step in-left"}
+        >
+          <p className="eyebrow">
+            {mode === "create" ? "Set up ledger" : "Welcome"}
+          </p>
+          <h1>{titles[step]}</h1>
+          <p className="hint">{hints[step]}</p>
 
-        {step === 0 && (
-          <form className="start-form" onSubmit={onNameNext}>
-            <label>
-              Name
-              <input
-                value={name}
-                autoFocus
-                placeholder="Your name"
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            {localError && (
-              <p className="banner" role="alert">
-                {localError}
-              </p>
-            )}
-            <div className="editor-actions">
-              <button className="btn primary" type="submit">
-                Next
-              </button>
-              {onCancel && (
-                <button className="btn" type="button" onClick={onCancel}>
-                  Cancel
-                </button>
-              )}
-              {onSignOut && (
-                <button className="btn" type="button" onClick={onSignOut}>
-                  Sign out
-                </button>
-              )}
-            </div>
-          </form>
-        )}
-
-        {step === 1 && (
-          <form className="start-form" onSubmit={onNetNext}>
-            <label>
-              Income amount
-              <input
-                value={net}
-                autoFocus
-                inputMode="numeric"
-                placeholder="Your income"
-                onChange={(event) => setNet(event.target.value)}
-              />
-            </label>
-            {localError && (
-              <p className="banner" role="alert">
-                {localError}
-              </p>
-            )}
-            <div className="editor-actions">
-              <button className="btn" type="button" onClick={() => go(0)}>
-                Back
-              </button>
-              <button className="btn primary" type="submit">
-                Next
-              </button>
-            </div>
-          </form>
-        )}
-
-        {step === 2 && (
-          <div className="start-form">
-            <div className="config-block start-cat-block">
-              <div className="config-cat-grid">
-                {categories.map((item, index) => {
-                  const editing = editingSlug === item.slug;
-                  return (
-                    <div
-                      className={
-                        editing ? "config-cat-card editing" : "config-cat-card"
-                      }
-                      key={item.slug}
-                      style={{ animationDelay: `${index * 40}ms` }}
-                    >
-                      <span
-                        className="swatch"
-                        style={{ background: item.color }}
-                      />
-                      {editing ? (
-                        <input
-                          aria-label={`Name for ${item.name}`}
-                          value={item.name}
-                          autoFocus
-                          onChange={(event) =>
-                            renameCategoryDraft(item.slug, event.target.value)
-                          }
-                        />
-                      ) : (
-                        <strong className="config-cat-name">{item.name}</strong>
-                      )}
-                      <div className="config-cat-actions">
-                        {editing ? (
-                          <button
-                            className="btn"
-                            type="button"
-                            disabled={!item.name.trim()}
-                            onClick={() => setEditingSlug("")}
-                          >
-                            Save
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="icon-btn pen-btn"
-                              aria-label={`Edit ${item.name}`}
-                              onClick={() => setEditingSlug(item.slug)}
-                            >
-                              <PenIcon />
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn cat-remove-btn"
-                              aria-label={`Remove ${item.name}`}
-                              disabled={categories.length <= 1}
-                              onClick={() => removeCategoryDraft(item.slug)}
-                            >
-                              ×
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <form
-                className="settings-row add-row config-cat-add"
-                onSubmit={addCategoryDraft}
-              >
+          {step === 0 && (
+            <form className="start-form" onSubmit={onNameNext}>
+              <label>
+                Name
                 <input
-                  aria-label="New category"
-                  placeholder="New category"
-                  value={adding}
-                  onChange={(event) => setAdding(event.target.value)}
+                  value={name}
+                  autoFocus
+                  placeholder="Your name"
+                  onChange={(event) => setName(event.target.value)}
                 />
+              </label>
+              {localError && (
+                <p className="banner" role="alert">
+                  {localError}
+                </p>
+              )}
+              <div className="editor-actions">
                 <button className="btn primary" type="submit">
-                  Add
+                  Next
                 </button>
-              </form>
+                {onCancel && (
+                  <button className="btn" type="button" onClick={onCancel}>
+                    Cancel
+                  </button>
+                )}
+                {onSignOut && (
+                  <button className="btn" type="button" onClick={onSignOut}>
+                    Sign out
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+
+          {step === 1 && (
+            <form className="start-form" onSubmit={onNetNext}>
+              <label>
+                Income amount
+                <input
+                  value={net}
+                  autoFocus
+                  inputMode="numeric"
+                  placeholder="Your income"
+                  onChange={(event) => setNet(event.target.value)}
+                />
+              </label>
+              {localError && (
+                <p className="banner" role="alert">
+                  {localError}
+                </p>
+              )}
+              <div className="editor-actions">
+                <button className="btn" type="button" onClick={() => go(0)}>
+                  Back
+                </button>
+                <button className="btn primary" type="submit">
+                  Next
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === 2 && (
+            <div className="start-form">
+              <div className="config-block start-cat-block">
+                <div className="config-cat-grid">
+                  {categories.map((item, index) => {
+                    const editing = editingSlug === item.slug;
+                    return (
+                      <div
+                        className={
+                          editing
+                            ? "config-cat-card editing"
+                            : "config-cat-card"
+                        }
+                        key={item.slug}
+                        style={{ animationDelay: `${index * 40}ms` }}
+                      >
+                        <span
+                          className="swatch"
+                          style={{ background: item.color }}
+                        />
+                        {editing ? (
+                          <input
+                            aria-label={`Name for ${item.name}`}
+                            value={item.name}
+                            autoFocus
+                            onChange={(event) =>
+                              renameCategoryDraft(item.slug, event.target.value)
+                            }
+                          />
+                        ) : (
+                          <strong className="config-cat-name">
+                            {item.name}
+                          </strong>
+                        )}
+                        <div className="config-cat-actions">
+                          {editing ? (
+                            <button
+                              className="btn"
+                              type="button"
+                              disabled={!item.name.trim()}
+                              onClick={() => setEditingSlug("")}
+                            >
+                              Save
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="icon-btn pen-btn"
+                                aria-label={`Edit ${item.name}`}
+                                onClick={() => setEditingSlug(item.slug)}
+                              >
+                                <PenIcon />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn cat-remove-btn"
+                                aria-label={`Remove ${item.name}`}
+                                disabled={categories.length <= 1}
+                                onClick={() => removeCategoryDraft(item.slug)}
+                              >
+                                ×
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <form
+                  className="settings-row add-row config-cat-add"
+                  onSubmit={addCategoryDraft}
+                >
+                  <input
+                    aria-label="New category"
+                    placeholder="New category"
+                    value={adding}
+                    onChange={(event) => setAdding(event.target.value)}
+                  />
+                  <button className="btn primary" type="submit">
+                    Add
+                  </button>
+                </form>
+              </div>
+              {localError && (
+                <p className="banner" role="alert">
+                  {localError}
+                </p>
+              )}
+              <div className="editor-actions">
+                <button className="btn" type="button" onClick={() => go(1)}>
+                  Back
+                </button>
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={saving}
+                  onClick={onStart}
+                >
+                  <BusyLabel busy={saving}>Start</BusyLabel>
+                </button>
+              </div>
             </div>
-            {localError && (
-              <p className="banner" role="alert">
-                {localError}
-              </p>
-            )}
-            <div className="editor-actions">
-              <button className="btn" type="button" onClick={() => go(1)}>
-                Back
-              </button>
-              <button
-                className="btn primary"
-                type="button"
-                disabled={saving}
-                onClick={onStart}
-              >
-                <BusyLabel busy={saving}>Start</BusyLabel>
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </section>
+          )}
+        </div>
+      </section>
     </>
   );
 }
 
 function UserBadge({ user }) {
   const color = avatarColor(user.id);
-  const firstName = String(user.name || "").trim().split(/\s+/)[0] || "";
+  const firstName =
+    String(user.name || "")
+      .trim()
+      .split(/\s+/)[0] || "";
   const shortName =
     firstName.length > 8 ? `${firstName.slice(0, 8)}…` : firstName;
 
@@ -2898,15 +2908,21 @@ function MonthPulse({
   const wage = data.prepaid ? 0 : data.income;
   const pool =
     wage + (data.site || 0) + (data.carried || 0) + (data.earlyWage || 0);
+  // Chart opening excludes site money so those land on the days they were added.
+  const chartOpening = wage + (data.carried || 0) + (data.earlyWage || 0);
+  const monthSiteEntries = (data.siteEntries || []).filter((entry) =>
+    String(entry.date || "").startsWith(data.month),
+  );
   // Day-to-day pace: expenses only (ignore fixed + savings transfers).
   const pace = monthPace(
     data.month,
-    pool,
+    chartOpening,
     data.spent - fixedSpent,
     left,
     data.transactions,
     todayIso(),
     savingsEntries,
+    monthSiteEntries,
   );
   const previous = [...(data.monthList || [])]
     .filter((item) => item.month < data.month)
@@ -3060,7 +3076,13 @@ function MonthPulse({
       ) : null}
       <div>
         <h2>Left through the month</h2>
-        <BalanceChart points={pace.points} income={pool} />
+        <BalanceChart
+          points={pace.points}
+          income={chartOpening}
+          pool={pool}
+          length={pace.length}
+          month={data.month}
+        />
         {!showMetrics && previous ? (
           <p className="hint">
             {formatMonth(previous.month)} {lek(previous.spent)} →{" "}
@@ -3072,7 +3094,29 @@ function MonthPulse({
   );
 }
 
-function BalanceChart({ points, income }) {
+function compactLek(amount) {
+  const value = Math.round(Number(amount) || 0);
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) {
+    const millions = abs / 1_000_000;
+    const text =
+      millions >= 10 ? Math.round(millions).toString() : millions.toFixed(1).replace(/\.0$/, "");
+    return `${sign}${text}M L`;
+  }
+  if (abs >= 10_000) {
+    const thousands = abs / 1000;
+    const text =
+      thousands >= 100
+        ? Math.round(thousands).toString()
+        : thousands.toFixed(1).replace(/\.0$/, "");
+    return `${sign}${text}k L`;
+  }
+  return lek(value);
+}
+
+function BalanceChart({ points, income, pool, length, month }) {
+  const [active, setActive] = useState(null);
   if (points.length === 0) {
     return (
       <p className="empty">
@@ -3080,89 +3124,264 @@ function BalanceChart({ points, income }) {
       </p>
     );
   }
+
   const width = 640;
-  const height = 188;
-  const pad = { l: 4, r: 4, t: 16, b: 24 };
+  const height = 220;
+  const pad = { l: 52, r: 14, t: 28, b: 28 };
+  const plotPoints = points.filter((point) => !point.open);
   const values = points.map((point) => point.left);
-  const max = Math.max(income, ...values, 1);
+  const max = Math.max(pool || income, income, ...values, 1);
   const min = Math.min(0, ...values);
   const span = max - min || 1;
-  const xAt = (index) =>
-    pad.l + (index / Math.max(points.length - 1, 1)) * (width - pad.l - pad.r);
+  const days = Math.max(length || plotPoints.length || 1, 1);
+  const xAtDay = (day) =>
+    pad.l + ((Math.max(day, 1) - 1) / Math.max(days - 1, 1)) * (width - pad.l - pad.r);
   const yAt = (value) =>
     pad.t + (1 - (value - min) / span) * (height - pad.t - pad.b);
-  const line = points
+
+  const series = points.map((point) => ({
+    ...point,
+    x: xAtDay(point.day),
+    y: yAt(point.left),
+  }));
+  const line = series
     .map(
       (point, index) =>
-        `${index === 0 ? "M" : "L"}${xAt(index).toFixed(1)} ${yAt(point.left).toFixed(1)}`,
+        `${index === 0 ? "M" : "L"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`,
     )
     .join(" ");
-  const area = `${line} L${xAt(points.length - 1).toFixed(1)} ${yAt(min).toFixed(1)} L${xAt(0).toFixed(1)} ${yAt(min).toFixed(1)} Z`;
-  const last = points[points.length - 1];
+  const last = series[series.length - 1];
+  const area = `${line} L${last.x.toFixed(1)} ${yAt(min).toFixed(1)} L${series[0].x.toFixed(1)} ${yAt(min).toFixed(1)} Z`;
   const stroke = last.left < 0 ? "#9c3b2e" : "#1e6b45";
-  const labelIndexes = points
-    .map((point, index) => ({ point, index }))
-    .filter(({ point, index }) => {
-      if (point.open) return true;
-      if (index === points.length - 1) return true;
-      if (points.length <= 10) return !point.open;
-      return point.day % 7 === 1 && !point.open;
-    })
-    // Keep one label per day number (opening + end-of-day 1 both say "1").
-    .filter(({ point }, pos, list) =>
-      point.open
-        ? true
-        : !list.slice(0, pos).some(
-            (item) => !item.point.open && item.point.day === point.day,
-          ),
-    );
+  const fill =
+    last.left < 0 ? "rgba(156,59,46,0.12)" : "rgba(30,107,69,0.14)";
+  const guideEnd = yAt(0);
+  const guide = `M${xAtDay(1).toFixed(1)} ${yAt(pool || income).toFixed(1)} L${xAtDay(days).toFixed(1)} ${guideEnd.toFixed(1)}`;
+
+  const yTicks = [max, max * 0.5, 0].filter(
+    (value, index, list) =>
+      list.findIndex((item) => Math.abs(item - value) < span * 0.02) === index,
+  );
+  if (min < 0) yTicks.push(min);
+
+  const dayLabels = [];
+  for (let day = 1; day <= days; day += 1) {
+    const show =
+      day === 1 ||
+      day === days ||
+      day === last.day ||
+      day % 5 === 0 ||
+      (days <= 14 && day % 2 === 0);
+    if (show) dayLabels.push(day);
+  }
+
+  const eventPoints = series.filter(
+    (point) =>
+      !point.open && (point.spent > 0 || point.moneyIn > 0 || point.day === last.day),
+  );
+
+  const activePoint =
+    active == null
+      ? null
+      : series.find((point, index) => index === active) || null;
+
+  function pointFromClientX(clientX, svg) {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return series.length - 1;
+    const localX = ((clientX - rect.left) / rect.width) * width;
+    let best = 0;
+    let bestDist = Infinity;
+    series.forEach((point, index) => {
+      const dist = Math.abs(point.x - localX);
+      if (dist < bestDist) {
+        best = index;
+        bestDist = dist;
+      }
+    });
+    return best;
+  }
+
   const summary = `Left started at ${lek(income)} and is ${lek(last.left)} after day ${last.day}.`;
 
   return (
-    <svg
-      className="balance-chart"
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={summary}
-    >
-      <path
-        d={area}
-        fill={last.left < 0 ? "rgba(156,59,46,0.12)" : "rgba(30,107,69,0.14)"}
-      />
-      {min < 0 && (
-        <line
-          x1={pad.l}
-          x2={width - pad.r}
-          y1={yAt(0)}
-          y2={yAt(0)}
-          stroke="rgba(34,30,24,0.18)"
+    <div className="balance-chart-wrap">
+      <svg
+        className="balance-chart"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label={summary}
+        onMouseLeave={() => setActive(null)}
+        onMouseMove={(event) => {
+          setActive(pointFromClientX(event.clientX, event.currentTarget));
+        }}
+        onTouchStart={(event) => {
+          const touch = event.changedTouches[0];
+          if (!touch) return;
+          setActive(pointFromClientX(touch.clientX, event.currentTarget));
+        }}
+        onTouchMove={(event) => {
+          const touch = event.changedTouches[0];
+          if (!touch) return;
+          setActive(pointFromClientX(touch.clientX, event.currentTarget));
+        }}
+      >
+        {Array.from({ length: days }, (_, index) => {
+          const day = index + 1;
+          const iso = `${month}-${String(day).padStart(2, "0")}`;
+          if (!isWeekend(iso)) return null;
+          const x = xAtDay(day);
+          const nextX = day < days ? xAtDay(day + 1) : x + 8;
+          return (
+            <rect
+              key={`weekend-${day}`}
+              x={x}
+              y={pad.t}
+              width={Math.max(nextX - x, 1)}
+              height={height - pad.t - pad.b}
+              fill="rgba(34,30,24,0.035)"
+            />
+          );
+        })}
+
+        {yTicks.map((value) => (
+          <g key={`y-${value}`}>
+            <line
+              x1={pad.l}
+              x2={width - pad.r}
+              y1={yAt(value)}
+              y2={yAt(value)}
+              stroke="rgba(34,30,24,0.1)"
+              strokeDasharray={value === 0 ? undefined : "3 5"}
+            />
+            <text
+              className="balance-chart-y"
+              x={pad.l - 8}
+              y={yAt(value) + 4}
+              textAnchor="end"
+            >
+              {compactLek(value)}
+            </text>
+          </g>
+        ))}
+
+        <path
+          d={guide}
+          fill="none"
+          stroke="rgba(34,30,24,0.28)"
+          strokeWidth="1.5"
+          strokeDasharray="5 6"
         />
-      )}
-      <path
-        d={line}
-        fill="none"
-        stroke={stroke}
-        strokeWidth="2.5"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-      {labelIndexes.map(({ point, index }) => (
+
+        <path d={area} fill={fill} />
+        <path
+          d={line}
+          fill="none"
+          stroke={stroke}
+          strokeWidth="2.6"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+
+        {eventPoints.map((point) => (
+          <circle
+            key={`dot-${point.day}-${point.open ? "o" : "c"}`}
+            cx={point.x}
+            cy={point.y}
+            r={point.day === last.day ? 4.2 : 3.2}
+            fill={
+              point.moneyIn > 0
+                ? "#1e6b45"
+                : point.left < 0
+                  ? "#9c3b2e"
+                  : "#fffdf8"
+            }
+            stroke={point.left < 0 ? "#9c3b2e" : "#1e6b45"}
+            strokeWidth="1.6"
+          />
+        ))}
+
+        <line
+          x1={xAtDay(last.day)}
+          x2={xAtDay(last.day)}
+          y1={pad.t}
+          y2={height - pad.b}
+          stroke="rgba(34,30,24,0.2)"
+          strokeDasharray="2 4"
+        />
+
+        {dayLabels.map((day) => (
+          <text
+            key={`day-${day}`}
+            x={xAtDay(day)}
+            y={height - 8}
+            textAnchor={day === 1 ? "start" : day === days ? "end" : "middle"}
+          >
+            {day}
+          </text>
+        ))}
+
         <text
-          key={`${point.open ? "open" : "day"}-${point.day}-${index}`}
-          x={xAt(index)}
-          y={height - 6}
-          textAnchor={
-            index === 0
-              ? "start"
-              : index === points.length - 1
-                ? "end"
-                : "middle"
-          }
+          className="balance-chart-callout"
+          x={series[0].x + 6}
+          y={Math.max(series[0].y - 10, pad.t + 4)}
+          textAnchor="start"
         >
-          {point.day}
+          start {compactLek(series[0].left)}
         </text>
-      ))}
-    </svg>
+        <text
+          className="balance-chart-callout"
+          x={last.x - 6}
+          y={Math.max(last.y - 10, pad.t + 4)}
+          textAnchor="end"
+        >
+          now {compactLek(last.left)}
+        </text>
+
+        {activePoint ? (
+          <g className="balance-chart-active">
+            <line
+              x1={activePoint.x}
+              x2={activePoint.x}
+              y1={pad.t}
+              y2={height - pad.b}
+              stroke="rgba(34,30,24,0.35)"
+            />
+            <circle
+              cx={activePoint.x}
+              cy={activePoint.y}
+              r="5"
+              fill="#fffdf8"
+              stroke={activePoint.left < 0 ? "#9c3b2e" : "#1e6b45"}
+              strokeWidth="2"
+            />
+          </g>
+        ) : null}
+      </svg>
+
+      <div className="balance-chart-meta" aria-live="polite">
+        {activePoint ? (
+          <>
+            <strong>
+              Day {activePoint.day}
+              {activePoint.open ? " open" : ""}
+            </strong>
+            <span>Left {lek(activePoint.left)}</span>
+            {activePoint.spent > 0 ? (
+              <span>Out {lek(activePoint.spent)}</span>
+            ) : null}
+            {activePoint.moneyIn > 0 ? (
+              <span>In {lek(activePoint.moneyIn)}</span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <strong>Day {last.day}</strong>
+            <span>Left {lek(last.left)}</span>
+            <span className="balance-chart-guide">Dashed = even pace</span>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -3248,7 +3467,12 @@ function SiteMoneyForm({
         <button className="btn primary" type="submit" disabled={saving}>
           <BusyLabel busy={saving}>Add</BusyLabel>
         </button>
-        <button className="btn" type="button" onClick={onCancel} disabled={saving}>
+        <button
+          className="btn"
+          type="button"
+          onClick={onCancel}
+          disabled={saving}
+        >
           Cancel
         </button>
       </div>
@@ -3360,7 +3584,10 @@ function Hero({
         {siteOpen && (
           <SiteMoneyForm
             month={data.month}
-            monthEntries={siteEntriesForMonth(data.siteEntries || [], data.month)}
+            monthEntries={siteEntriesForMonth(
+              data.siteEntries || [],
+              data.month,
+            )}
             onSaved={(payload) => {
               onSaved(payload);
               setSiteOpen(false);
@@ -3714,9 +3941,7 @@ function TransactionRow({
           <p className="meta">
             {tx.fixed && <span className="tag">fixed payment</span>}
             {tx.split?.with?.length ? (
-              <span className="tag">
-                split with {tx.split.with.join(", ")}
-              </span>
+              <span className="tag">split with {tx.split.with.join(", ")}</span>
             ) : null}
             {tx.split?.amountTotal ? (
               <span className="tag">bill {lek(tx.split.amountTotal)}</span>
@@ -3787,7 +4012,11 @@ function TransactionRow({
             >
               Fixed
             </button>
-            <button className="btn primary" type="submit" disabled={saving || deleting}>
+            <button
+              className="btn primary"
+              type="submit"
+              disabled={saving || deleting}
+            >
               <BusyLabel busy={saving}>Save</BusyLabel>
             </button>
             <button
@@ -4073,9 +4302,10 @@ function ConfigPanel({
     try {
       const payload = await deleteCategory(slug, month);
       onSaved(payload);
-      const nextQuick = readQuickCategorySlugs(userId, payload.categories || []).filter(
-        (item) => item !== slug,
-      );
+      const nextQuick = readQuickCategorySlugs(
+        userId,
+        payload.categories || [],
+      ).filter((item) => item !== slug);
       writeQuickCategorySlugs(userId, nextQuick);
       if (editingSlug === slug) setEditingSlug("");
       if (fixedCategory === slug) {
@@ -4215,9 +4445,7 @@ function ConfigPanel({
         <p className="hint">
           Monthly income for {formatMonth(month)}. This is the base of your Left
           card.
-          {!closed
-            ? " Changes apply from next month."
-            : ""}
+          {!closed ? " Changes apply from next month." : ""}
         </p>
         {incomeOpen ? (
           <form
@@ -4278,8 +4506,8 @@ function ConfigPanel({
           <div className="early-wage-row">
             {earlyWage > 0 ? (
               <p className="hint early-wage-done">
-                Next month’s wage ({lek(earlyWage)}) is already in Left. When the
-                new month opens it won’t be added again.
+                Next month’s wage ({lek(earlyWage)}) is already in Left. When
+                the new month opens it won’t be added again.
               </p>
             ) : (
               <p className="early-wage-prompt">
@@ -4665,14 +4893,16 @@ function ConfigPanel({
                   <strong className="config-cat-name">{item.name}</strong>
                 )}
                 <div className="config-cat-actions">
-                      {editing ? (
+                  {editing ? (
                     <button
                       className="btn"
                       type="button"
                       disabled={!dirty || savingSlug === item.slug}
                       onClick={() => saveName(item.slug)}
                     >
-                      <BusyLabel busy={savingSlug === item.slug}>Save</BusyLabel>
+                      <BusyLabel busy={savingSlug === item.slug}>
+                        Save
+                      </BusyLabel>
                     </button>
                   ) : (
                     <>
@@ -4729,9 +4959,7 @@ function ConfigPanel({
         style={{ animationDelay: "280ms" }}
       >
         <h2>Account</h2>
-        <p className="hint">
-          Manage this login, or sign out on this device.
-        </p>
+        <p className="hint">Manage this login, or sign out on this device.</p>
         <div className="config-account-actions">
           <button
             className="btn"

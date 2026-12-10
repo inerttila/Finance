@@ -58,6 +58,7 @@ export function monthPace(
   transactions,
   today = todayIso(),
   savings = [],
+  siteEntries = [],
 ) {
   const length = daysInMonth(monthKey);
   const todayMonth = today.slice(0, 7);
@@ -85,19 +86,41 @@ export function monthPace(
     savingsByDay.set(date, (savingsByDay.get(date) || 0) + delta);
   }
 
+  const siteByDay = new Map();
+  for (const entry of siteEntries || []) {
+    const date = String(entry.date || "");
+    if (!date.startsWith(monthKey)) continue;
+    siteByDay.set(date, (siteByDay.get(date) || 0) + (Number(entry.amount) || 0));
+  }
+
   const plotUntil = elapsed === 0 ? 0 : elapsed;
   let left = income;
   const points = [];
   // Opening balance so the chart starts from the pool, not after day 1's spend.
   if (plotUntil > 0) {
-    points.push({ day: 1, spent: 0, left, open: true });
+    points.push({
+      day: 1,
+      spent: 0,
+      moneyIn: 0,
+      left,
+      open: true,
+      weekend: isWeekend(`${monthKey}-01`),
+    });
   }
   for (let day = 1; day <= plotUntil; day += 1) {
     const iso = `${monthKey}-${String(day).padStart(2, "0")}`;
     const daySpent = byDay.get(iso) || 0;
     const daySavings = savingsByDay.get(iso) || 0;
+    const dayMoneyIn = siteByDay.get(iso) || 0;
+    left += dayMoneyIn;
     left -= daySpent + daySavings;
-    points.push({ day, spent: daySpent + daySavings, left });
+    points.push({
+      day,
+      spent: daySpent + daySavings,
+      moneyIn: dayMoneyIn,
+      left,
+      weekend: isWeekend(iso),
+    });
   }
 
   const avg = elapsed > 0 ? spent / elapsed : 0;

@@ -22,8 +22,8 @@ function loadEnvFile() {
     const key = trimmed.slice(0, eq).trim();
     let value = trimmed.slice(eq + 1).trim();
     if (
-      (value.startsWith('"') && value.endsWith('"'))
-      || (value.startsWith("'") && value.endsWith("'"))
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
     ) {
       value = value.slice(1, -1);
     }
@@ -33,7 +33,9 @@ function loadEnvFile() {
 
 loadEnvFile();
 
-const databaseUrl = process.env.DATABASE_URL || "postgres://finance:finance@127.0.0.1:5555/finance";
+const databaseUrl =
+  process.env.DATABASE_URL ||
+  "postgres://finance:finance@127.0.0.1:5555/finance";
 const pool = new pg.Pool({
   connectionString: databaseUrl,
   ssl: /neon\.tech|sslmode=require/i.test(databaseUrl)
@@ -50,7 +52,9 @@ app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 
 function lek(amount) {
-  return `${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ")} L`;
+  return `${Math.round(amount)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, " ")} L`;
 }
 
 function monthBounds(month) {
@@ -60,9 +64,10 @@ function monthBounds(month) {
   if (!year || monthNumber < 1 || monthNumber > 12) return null;
   const key = `${year}-${String(monthNumber).padStart(2, "0")}`;
   const start = `${key}-01`;
-  const next = monthNumber === 12
-    ? `${year + 1}-01-01`
-    : `${year}-${String(monthNumber + 1).padStart(2, "0")}-01`;
+  const next =
+    monthNumber === 12
+      ? `${year + 1}-01-01`
+      : `${year}-${String(monthNumber + 1).padStart(2, "0")}-01`;
   return { key, start, next };
 }
 
@@ -93,7 +98,9 @@ function resolveNextMonth(latest, force) {
 }
 
 function parseAmountInput(value) {
-  const text = String(value ?? "").trim().replace(/\s/g, "");
+  const text = String(value ?? "")
+    .trim()
+    .replace(/\s/g, "");
   if (!/^\d+$/.test(text)) return null;
   const amount = Number(text);
   if (amount <= 0 || amount > 100_000_000) return null;
@@ -123,7 +130,9 @@ function mapTx(row) {
 }
 
 async function loadSplitMetaByTxIds(userId, txIds) {
-  const ids = [...new Set(txIds.filter((id) => Number.isInteger(id) && id > 0))];
+  const ids = [
+    ...new Set(txIds.filter((id) => Number.isInteger(id) && id > 0)),
+  ];
   if (!ids.length) return new Map();
 
   const { rows } = await pool.query(
@@ -225,7 +234,9 @@ async function backfillSiteMoneyEntries(userId) {
 }
 
 function cleanSiteMoneyTitle(value) {
-  const title = String(value || "").trim().replace(/\s+/g, " ");
+  const title = String(value || "")
+    .trim()
+    .replace(/\s+/g, " ");
   if (!title || title.length > 80) return null;
   return title;
 }
@@ -240,7 +251,11 @@ function parseSiteMoneyEntries(rawEntries, monthKey) {
   let total = 0;
   for (const item of rawEntries) {
     const title = cleanSiteMoneyTitle(item?.title) || "Added money";
-    const amount = Number(String(item?.amount ?? "").trim().replace(/\s/g, ""));
+    const amount = Number(
+      String(item?.amount ?? "")
+        .trim()
+        .replace(/\s/g, ""),
+    );
     if (!Number.isInteger(amount) || amount <= 0) {
       return { error: "Enter each money-in amount as a whole number." };
     }
@@ -248,7 +263,10 @@ function parseSiteMoneyEntries(rawEntries, monthKey) {
       return { error: "Money in can’t total more than 100 000 000." };
     }
     const dateText = String(item?.date || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText) || !dateText.startsWith(bounds.key)) {
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(dateText) ||
+      !dateText.startsWith(bounds.key)
+    ) {
       return { error: "Pick a date in this month for money in." };
     }
     total += amount;
@@ -352,14 +370,17 @@ function remainingSplitAmounts(amountTotal, remainingFriendCount) {
   return { eachFriend, amountSelf, people };
 }
 
-async function maybePostCreatorShare(client, {
-  groupRows,
-  currentId,
-  currentStatus,
-  currentToTxId = null,
-  groupKey,
-  fallbackId,
-}) {
+async function maybePostCreatorShare(
+  client,
+  {
+    groupRows,
+    currentId,
+    currentStatus,
+    currentToTxId = null,
+    groupKey,
+    fallbackId,
+  },
+) {
   const pendingLeft = groupRows.filter(
     (row) => row.id !== currentId && row.status === "pending",
   );
@@ -377,7 +398,10 @@ async function maybePostCreatorShare(client, {
   const sample = members.find((row) => row.id === currentId) || members[0];
   const accepted = members.filter((row) => row.status === "accepted");
   const declined = members.filter((row) => row.status === "declined");
-  const acceptedTotal = accepted.reduce((sum, row) => sum + row.amount_friend, 0);
+  const acceptedTotal = accepted.reduce(
+    (sum, row) => sum + row.amount_friend,
+    0,
+  );
 
   // If anyone rejected, re-split the bill equally among who is left.
   // Otherwise keep the original agreed friend shares.
@@ -799,7 +823,9 @@ async function categoryExists(userId, slug) {
 }
 
 function cleanCategoryName(value) {
-  const name = String(value || "").trim().replace(/\s+/g, " ");
+  const name = String(value || "")
+    .trim()
+    .replace(/\s+/g, " ");
   if (!name || name.length > 40) return null;
   return name;
 }
@@ -815,7 +841,16 @@ function slugify(name) {
   return base || "category";
 }
 
-const NEW_COLORS = ["#9a4d6b", "#3f6b4a", "#6a5428", "#355c7d", "#7d4e2d", "#4a5d48", "#6b3f55", "#3d5a62"];
+const NEW_COLORS = [
+  "#9a4d6b",
+  "#3f6b4a",
+  "#6a5428",
+  "#355c7d",
+  "#7d4e2d",
+  "#4a5d48",
+  "#6b3f55",
+  "#3d5a62",
+];
 
 async function uniqueSlug(userId, base) {
   let slug = base;
@@ -855,12 +890,17 @@ function normalizeCategorySetup(input) {
     let slug = slugify(String(item?.slug || name));
     if (seen.has(slug)) slug = `${slug}-${index + 1}`;
     seen.add(slug);
-    const color = String(item?.color || "").trim() || NEW_COLORS[index % NEW_COLORS.length];
+    const color =
+      String(item?.color || "").trim() || NEW_COLORS[index % NEW_COLORS.length];
     out.push({ slug, name, color });
   }
   if (!out.some((item) => item.slug === "other")) {
     const fallback = CATEGORIES.find((item) => item.slug === "other");
-    out.push({ slug: fallback.slug, name: fallback.name, color: fallback.color });
+    out.push({
+      slug: fallback.slug,
+      name: fallback.name,
+      color: fallback.color,
+    });
   }
   return out.length ? out : CATEGORIES.map((item) => ({ ...item }));
 }
@@ -870,7 +910,11 @@ function mapUser(row) {
     id: row.id,
     name: row.name,
     authId: row.auth_id || null,
-    initial: String(row.name || "?").trim().charAt(0).toUpperCase() || "?",
+    initial:
+      String(row.name || "?")
+        .trim()
+        .charAt(0)
+        .toUpperCase() || "?",
   };
 }
 
@@ -883,7 +927,9 @@ function mapAuthUser(authUser) {
 }
 
 async function listUsers() {
-  const { rows } = await pool.query("select id, name, auth_id from users order by id");
+  const { rows } = await pool.query(
+    "select id, name, auth_id from users order by id",
+  );
   return rows.map(mapUser);
 }
 
@@ -925,7 +971,8 @@ async function resolveUserId(req) {
 }
 
 async function monthSummaries(userId) {
-  const { rows } = await pool.query(`
+  const { rows } = await pool.query(
+    `
     with months as (
       select month from income where user_id = $1
       union
@@ -949,7 +996,9 @@ async function monthSummaries(userId) {
       group by 1
     ) t on t.month = m.month
     order by m.month desc
-  `, [userId]);
+  `,
+    [userId],
+  );
   const plain = rows.map((row) => ({
     month: row.month,
     income: row.income,
@@ -1033,40 +1082,45 @@ async function loadMonth(userId, month) {
     throw error;
   }
 
-  const [incomeResult, txResult, categoryResult, usageResult, fixedUsageResult] =
-    await Promise.all([
-      pool.query(
-        "select amount, site_amount, prepaid, early_wage, next_amount from income where user_id = $1 and month = $2",
-        [userId, bounds.start],
-      ),
-      pool.query(
-        `select id, amount, description, category_slug, people,
-                to_char(spent_on, 'YYYY-MM-DD') as spent_on,
+  const [
+    incomeResult,
+    txResult,
+    categoryResult,
+    usageResult,
+    fixedUsageResult,
+  ] = await Promise.all([
+    pool.query(
+      "select amount, site_amount, prepaid, early_wage, next_amount from income where user_id = $1 and month = $2",
+      [userId, bounds.start],
+    ),
+    pool.query(
+      `select id, amount, description, category_slug, people,
+              to_char(spent_on, 'YYYY-MM-DD') as spent_on,
                 weekend, fixed, fixed_template_id
-         from transactions
+       from transactions
          where user_id = $1 and spent_on >= $2 and spent_on < $3
          order by spent_on desc, sort_order desc, id desc`,
-        [userId, bounds.start, bounds.next],
-      ),
-      pool.query(
-        "select slug, name, color from categories where user_id = $1 order by sort_order, slug",
-        [userId],
-      ),
-      pool.query(
-        `select category_slug, count(*)::int as n
+      [userId, bounds.start, bounds.next],
+    ),
+    pool.query(
+      "select slug, name, color from categories where user_id = $1 order by sort_order, slug",
+      [userId],
+    ),
+    pool.query(
+      `select category_slug, count(*)::int as n
          from transactions
          where user_id = $1
          group by category_slug`,
-        [userId],
-      ),
-      pool.query(
-        `select category_slug, count(*)::int as n
+      [userId],
+    ),
+    pool.query(
+      `select category_slug, count(*)::int as n
          from fixed_templates
          where user_id = $1
          group by category_slug`,
-        [userId],
-      ),
-    ]);
+      [userId],
+    ),
+  ]);
 
   const splitMeta = await loadSplitMetaByTxIds(
     userId,
@@ -1107,27 +1161,45 @@ async function loadMonth(userId, month) {
     };
   });
 
-  const peopleTotal = byCategory.find((category) => category.slug === "people")?.total ?? 0;
-  const bankTotal = byCategory.find((category) => category.slug === "bank")?.total ?? 0;
+  const peopleTotal =
+    byCategory.find((category) => category.slug === "people")?.total ?? 0;
+  const bankTotal =
+    byCategory.find((category) => category.slug === "bank")?.total ?? 0;
   const fixedTotal = transactions
     .filter((tx) => tx.fixed)
     .reduce((sum, tx) => sum + tx.amount, 0);
-  const weekend = transactions.filter((tx) => tx.weekend).reduce((sum, tx) => sum + tx.amount, 0);
-  const largest = transactions.reduce((best, tx) => (tx.amount > (best?.amount ?? -1) ? tx : best), null);
-  const busiest = [...byCategory].filter((category) => category.count > 0).sort((a, b) => b.count - a.count)[0];
+  const weekend = transactions
+    .filter((tx) => tx.weekend)
+    .reduce((sum, tx) => sum + tx.amount, 0);
+  const largest = transactions.reduce(
+    (best, tx) => (tx.amount > (best?.amount ?? -1) ? tx : best),
+    null,
+  );
+  const busiest = [...byCategory]
+    .filter((category) => category.count > 0)
+    .sort((a, b) => b.count - a.count)[0];
   const fuel = byCategory.find((category) => category.slug === "fuel");
 
   const insights = [];
-  if (largest) insights.push(`${lek(largest.amount)} on “${largest.description}” is the biggest line.`);
+  if (largest)
+    insights.push(
+      `${lek(largest.amount)} on “${largest.description}” is the biggest line.`,
+    );
   if (busiest) {
     const noun = busiest.count === 1 ? "line" : "lines";
     insights.push(`${busiest.name} is on ${busiest.count} ${noun}.`);
   }
-  if (fuel?.total) insights.push(`Fuel for the car and motorcycle comes to ${lek(fuel.total)}.`);
+  if (fuel?.total)
+    insights.push(
+      `Fuel for the car and motorcycle comes to ${lek(fuel.total)}.`,
+    );
 
   const viewed = summaries.find((item) => item.month === bounds.key);
   const carried = viewed?.carried ?? 0;
-  const monthList = summaries.map((item) => ({ ...item, open: item.month === openMonth }));
+  const monthList = summaries.map((item) => ({
+    ...item,
+    open: item.month === openMonth,
+  }));
   const closed = bounds.key !== openMonth;
   const wageInPool = prepaid ? 0 : income;
   const remaining = wageInPool + site + carried + earlyWage - spent;
@@ -1138,7 +1210,8 @@ async function loadMonth(userId, month) {
     months: summaries.map((item) => item.month).sort(),
     monthList,
     openMonth,
-    pastMonth: summaries.find((item) => item.month !== openMonth)?.month ?? null,
+    pastMonth:
+      summaries.find((item) => item.month !== openMonth)?.month ?? null,
     closed,
     income,
     nextIncome,
@@ -1243,15 +1316,28 @@ app.post("/api/users", async (req, res, next) => {
     if (existing) {
       return res.status(400).json({ error: "Your ledger already exists." });
     }
-    const name = String(req.body?.name || authUser.displayName || authUser.primaryEmail || "").trim().replace(/\s+/g, " ");
-    const net = Number(String(req.body?.net ?? "").trim().replace(/\s/g, ""));
+    const name = String(
+      req.body?.name || authUser.displayName || authUser.primaryEmail || "",
+    )
+      .trim()
+      .replace(/\s+/g, " ");
+    const net = Number(
+      String(req.body?.net ?? "")
+        .trim()
+        .replace(/\s/g, ""),
+    );
     if (!name || name.length > 40) {
       return res.status(400).json({ error: "Enter a name." });
     }
     if (!Number.isInteger(net) || net < 0 || net > 100_000_000) {
-      return res.status(400).json({ error: "Enter the net as a whole number." });
+      return res
+        .status(400)
+        .json({ error: "Enter the net as a whole number." });
     }
-    const taken = await pool.query("select 1 from users where lower(name) = lower($1)", [name]);
+    const taken = await pool.query(
+      "select 1 from users where lower(name) = lower($1)",
+      [name],
+    );
     if (taken.rowCount) {
       return res.status(400).json({ error: "That name is already used." });
     }
@@ -1292,12 +1378,22 @@ app.delete("/api/users/me", async (req, res, next) => {
         "delete from bill_splits where from_user_id = $1 or to_user_id = $1",
         [user.id],
       );
-      await client.query("delete from transactions where user_id = $1", [user.id]);
-      await client.query("delete from fixed_templates where user_id = $1", [user.id]);
-      await client.query("delete from savings_transfers where user_id = $1", [user.id]);
-      await client.query("delete from site_money_entries where user_id = $1", [user.id]);
+      await client.query("delete from transactions where user_id = $1", [
+        user.id,
+      ]);
+      await client.query("delete from fixed_templates where user_id = $1", [
+        user.id,
+      ]);
+      await client.query("delete from savings_transfers where user_id = $1", [
+        user.id,
+      ]);
+      await client.query("delete from site_money_entries where user_id = $1", [
+        user.id,
+      ]);
       await client.query("delete from income where user_id = $1", [user.id]);
-      await client.query("delete from categories where user_id = $1", [user.id]);
+      await client.query("delete from categories where user_id = $1", [
+        user.id,
+      ]);
       await client.query("delete from users where id = $1", [user.id]);
       await client.query("commit");
     } catch (error) {
@@ -1347,12 +1443,14 @@ app.post("/api/categories", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
     const name = cleanCategoryName(req.body?.name);
-    if (!name) return res.status(400).json({ error: "Give the category a name." });
+    if (!name)
+      return res.status(400).json({ error: "Give the category a name." });
     const taken = await pool.query(
       "select 1 from categories where user_id = $1 and lower(name) = lower($2)",
       [user.id, name],
     );
-    if (taken.rowCount) return res.status(400).json({ error: "That category already exists." });
+    if (taken.rowCount)
+      return res.status(400).json({ error: "That category already exists." });
     const slug = await uniqueSlug(user.id, slugify(name));
     const count = await pool.query(
       "select count(*)::int as n from categories where user_id = $1",
@@ -1364,7 +1462,13 @@ app.post("/api/categories", async (req, res, next) => {
     );
     await pool.query(
       `insert into categories (user_id, slug, name, color, sort_order) values ($1, $2, $3, $4, $5)`,
-      [user.id, slug, name, NEW_COLORS[count.rows[0].n % NEW_COLORS.length], sort.rows[0].next],
+      [
+        user.id,
+        slug,
+        name,
+        NEW_COLORS[count.rows[0].n % NEW_COLORS.length],
+        sort.rows[0].next,
+      ],
     );
     res.status(201).json(await loadMonth(user.id, req.body?.month));
   } catch (error) {
@@ -1376,14 +1480,17 @@ app.patch("/api/categories/:slug", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
     const slug = String(req.params.slug);
-    if (!await categoryExists(user.id, slug)) return res.status(404).json({ error: "That category is gone." });
+    if (!(await categoryExists(user.id, slug)))
+      return res.status(404).json({ error: "That category is gone." });
     const name = cleanCategoryName(req.body?.name);
-    if (!name) return res.status(400).json({ error: "Give the category a name." });
+    if (!name)
+      return res.status(400).json({ error: "Give the category a name." });
     const taken = await pool.query(
       "select 1 from categories where user_id = $1 and lower(name) = lower($2) and slug <> $3",
       [user.id, name, slug],
     );
-    if (taken.rowCount) return res.status(400).json({ error: "That category already exists." });
+    if (taken.rowCount)
+      return res.status(400).json({ error: "That category already exists." });
     await pool.query(
       "update categories set name = $1 where user_id = $2 and slug = $3",
       [name, user.id, slug],
@@ -1398,11 +1505,13 @@ app.delete("/api/categories/:slug", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
     const slug = String(req.params.slug);
-    if (!await categoryExists(user.id, slug)) {
+    if (!(await categoryExists(user.id, slug))) {
       return res.status(404).json({ error: "That category is gone." });
     }
     if (slug === "other") {
-      return res.status(400).json({ error: "Other stays — it’s the catch-all category." });
+      return res
+        .status(400)
+        .json({ error: "Other stays — it’s the catch-all category." });
     }
     const count = await pool.query(
       "select count(*)::int as n from categories where user_id = $1",
@@ -1421,12 +1530,10 @@ app.delete("/api/categories/:slug", async (req, res, next) => {
         [user.id, slug],
       ),
     ]);
-    const records =
-      (txUsage.rows[0]?.n || 0) + (fixedUsage.rows[0]?.n || 0);
+    const records = (txUsage.rows[0]?.n || 0) + (fixedUsage.rows[0]?.n || 0);
     if (records > 0) {
       return res.status(400).json({
-        error:
-          "That category still has records. Move or delete them first.",
+        error: "That category still has records. Move or delete them first.",
       });
     }
     await pool.query(
@@ -1479,7 +1586,9 @@ app.post("/api/savings", async (req, res, next) => {
     const direction = req.body?.direction === "out" ? "out" : "in";
     const date = String(req.body?.date || "").trim();
     if (!amount) {
-      return res.status(400).json({ error: "Enter a savings amount greater than zero." });
+      return res
+        .status(400)
+        .json({ error: "Enter a savings amount greater than zero." });
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ error: "That date is not valid." });
@@ -1520,12 +1629,18 @@ app.post("/api/fixed-templates", async (req, res, next) => {
     const amount = parseAmountInput(req.body?.amount);
     const category = String(req.body?.category || "");
     const dayOfMonth = Number(req.body?.dayOfMonth);
-    let description = String(req.body?.description || "").trim().replace(/\s+/g, " ");
-    if (!amount || !await categoryExists(user.id, category)) {
-      return res.status(400).json({ error: "Amount and category are required." });
+    let description = String(req.body?.description || "")
+      .trim()
+      .replace(/\s+/g, " ");
+    if (!amount || !(await categoryExists(user.id, category))) {
+      return res
+        .status(400)
+        .json({ error: "Amount and category are required." });
     }
     if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
-      return res.status(400).json({ error: "Pick a day of the month from 1 to 31." });
+      return res
+        .status(400)
+        .json({ error: "Pick a day of the month from 1 to 31." });
     }
     if (!description) {
       const named = await pool.query(
@@ -1584,11 +1699,16 @@ app.patch("/api/fixed-templates/:id", async (req, res, next) => {
 
     if (req.body?.amount != null) {
       const amount = parseAmountInput(req.body.amount);
-      if (!amount) return res.status(400).json({ error: "Enter the amount as a whole number." });
+      if (!amount)
+        return res
+          .status(400)
+          .json({ error: "Enter the amount as a whole number." });
       set("amount", amount);
     }
     if (req.body?.description != null) {
-      const description = String(req.body.description).trim().replace(/\s+/g, " ");
+      const description = String(req.body.description)
+        .trim()
+        .replace(/\s+/g, " ");
       if (!description || description.length > 180) {
         return res.status(400).json({ error: "Write what the money was for." });
       }
@@ -1596,7 +1716,7 @@ app.patch("/api/fixed-templates/:id", async (req, res, next) => {
     }
     if (req.body?.category != null) {
       const category = String(req.body.category);
-      if (!await categoryExists(user.id, category)) {
+      if (!(await categoryExists(user.id, category))) {
         return res.status(400).json({ error: "That category does not exist." });
       }
       set("category_slug", category);
@@ -1604,7 +1724,9 @@ app.patch("/api/fixed-templates/:id", async (req, res, next) => {
     if (req.body?.dayOfMonth != null) {
       const dayOfMonth = Number(req.body.dayOfMonth);
       if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
-        return res.status(400).json({ error: "Pick a day of the month from 1 to 31." });
+        return res
+          .status(400)
+          .json({ error: "Pick a day of the month from 1 to 31." });
       }
       set("day_of_month", dayOfMonth);
     }
@@ -1687,10 +1809,10 @@ app.delete("/api/fixed-templates/:id", async (req, res, next) => {
     if (!current.rows[0]) {
       return res.status(404).json({ error: "That fixed payment is gone." });
     }
-    await pool.query("delete from fixed_templates where id = $1 and user_id = $2", [
-      id,
-      user.id,
-    ]);
+    await pool.query(
+      "delete from fixed_templates where id = $1 and user_id = $2",
+      [id, user.id],
+    );
     const summaries = await monthSummaries(user.id);
     const openMonth = summaries[0]?.month || todayKey();
     res.json({
@@ -1707,19 +1829,25 @@ app.put("/api/income", async (req, res, next) => {
     const user = await resolveUserId(req);
     const bounds = monthBounds(req.body?.month);
     if (!bounds) {
-      return res.status(400).json({ error: "Enter the net as a whole number." });
+      return res
+        .status(400)
+        .json({ error: "Enter the net as a whole number." });
     }
 
     const hasAmount = req.body?.amount != null;
     const scheduleNext = Boolean(req.body?.scheduleNext);
     if (!hasAmount) {
-      return res.status(400).json({ error: "Enter the net as a whole number." });
+      return res
+        .status(400)
+        .json({ error: "Enter the net as a whole number." });
     }
 
     const amount = Number(String(req.body.amount).trim().replace(/\s/g, ""));
 
     if (!Number.isInteger(amount) || amount < 0 || amount > 100_000_000) {
-      return res.status(400).json({ error: "Enter the net as a whole number." });
+      return res
+        .status(400)
+        .json({ error: "Enter the net as a whole number." });
     }
 
     const existing = await pool.query(
@@ -1744,7 +1872,15 @@ app.put("/api/income", async (req, res, next) => {
          values ($1, $2, $3, $4, $5, $6, $7)
          on conflict (user_id, month) do update
          set next_amount = excluded.next_amount`,
-        [user.id, bounds.start, currentAmount, nextSite, prepaid, earlyWage, amount],
+        [
+          user.id,
+          bounds.start,
+          currentAmount,
+          nextSite,
+          prepaid,
+          earlyWage,
+          amount,
+        ],
       );
       return res.json(await loadMonth(user.id, bounds.key));
     }
@@ -1820,8 +1956,12 @@ app.post("/api/splits/:id/ack", async (req, res, next) => {
 app.post("/api/splits", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
-    const amountTotal = parseAmountInput(req.body?.amountTotal ?? req.body?.amount);
-    const description = String(req.body?.description || "").trim().replace(/\s+/g, " ");
+    const amountTotal = parseAmountInput(
+      req.body?.amountTotal ?? req.body?.amount,
+    );
+    const description = String(req.body?.description || "")
+      .trim()
+      .replace(/\s+/g, " ");
     const category = String(req.body?.category || "");
     const spentOn = String(req.body?.spentOn || "");
 
@@ -1854,7 +1994,9 @@ app.post("/api/splits", async (req, res, next) => {
     for (const raw of shareInputs) {
       const amount = parseAmountInput(raw?.amount ?? raw?.amountFriend);
       if (!amount) {
-        return res.status(400).json({ error: "Enter each friend’s share as a whole number." });
+        return res
+          .status(400)
+          .json({ error: "Enter each friend’s share as a whole number." });
       }
       let friend = null;
       const friendId = Number(raw?.toUserId ?? raw?.friendId);
@@ -1869,10 +2011,14 @@ app.post("/api/splits", async (req, res, next) => {
         friend = found.rows[0] ? mapUser(found.rows[0]) : null;
       }
       if (!friend || friend.id === user.id) {
-        return res.status(400).json({ error: "Choose each friend by their username." });
+        return res
+          .status(400)
+          .json({ error: "Choose each friend by their username." });
       }
       if (seen.has(friend.id)) {
-        return res.status(400).json({ error: "Each friend can only appear once." });
+        return res
+          .status(400)
+          .json({ error: "Each friend can only appear once." });
       }
       seen.add(friend.id);
       shares.push({ friend, amount });
@@ -1891,10 +2037,13 @@ app.post("/api/splits", async (req, res, next) => {
 
     const summaries = await monthSummaries(user.id);
     const openMonth = summaries[0]?.month || null;
-    const pastMonth = summaries.find((item) => item.month !== openMonth)?.month || null;
+    const pastMonth =
+      summaries.find((item) => item.month !== openMonth)?.month || null;
     const targetMonth = spentOn.slice(0, 7);
     if (openMonth && targetMonth < openMonth && targetMonth !== pastMonth) {
-      return res.status(400).json({ error: "You can split a bill in this month or the past month." });
+      return res.status(400).json({
+        error: "You can split a bill in this month or the past month.",
+      });
     }
 
     const groupIdResult = await pool.query("select gen_random_uuid() as id");
@@ -1965,7 +2114,9 @@ app.post("/api/splits/:id/accept", async (req, res, next) => {
       return res.status(404).json({ error: "That split was not found." });
     }
     if (preview.to_user_id !== user.id) {
-      return res.status(403).json({ error: "Only the friend can accept this split." });
+      return res
+        .status(403)
+        .json({ error: "Only the friend can accept this split." });
     }
     if (preview.status !== "pending") {
       return res.status(400).json({ error: "That split is already settled." });
@@ -1992,7 +2143,9 @@ app.post("/api/splits/:id/accept", async (req, res, next) => {
       const split = groupRows.rows.find((row) => row.id === id);
       if (!split || split.status !== "pending") {
         await client.query("rollback");
-        return res.status(400).json({ error: "That split is already settled." });
+        return res
+          .status(400)
+          .json({ error: "That split is already settled." });
       }
 
       async function nextSort(userId) {
@@ -2021,7 +2174,10 @@ app.post("/api/splits/:id/accept", async (req, res, next) => {
         return any.rows[0]?.slug || slug;
       }
 
-      const toCategory = await resolveCategory(split.to_user_id, split.category_slug);
+      const toCategory = await resolveCategory(
+        split.to_user_id,
+        split.category_slug,
+      );
       const weekend = isWeekendIso(split.spent_on);
       const note = split.description;
       const toSort = await nextSort(split.to_user_id);
@@ -2030,7 +2186,15 @@ app.post("/api/splits/:id/accept", async (req, res, next) => {
           (user_id, amount, description, category_slug, people, spent_on, weekend, sort_order, fixed)
          values ($1, $2, $3, $4, '{}', $5, $6, $7, false)
          returning id`,
-        [split.to_user_id, split.amount_friend, note, toCategory, split.spent_on, weekend, toSort],
+        [
+          split.to_user_id,
+          split.amount_friend,
+          note,
+          toCategory,
+          split.spent_on,
+          weekend,
+          toSort,
+        ],
       );
       const toTxId = toTx.rows[0].id;
 
@@ -2089,7 +2253,9 @@ app.post("/api/splits/:id/reject", async (req, res, next) => {
       return res.status(404).json({ error: "That split was not found." });
     }
     if (preview.to_user_id !== user.id) {
-      return res.status(403).json({ error: "Only the friend can reject this split." });
+      return res
+        .status(403)
+        .json({ error: "Only the friend can reject this split." });
     }
     if (preview.status !== "pending") {
       return res.status(400).json({ error: "That split is already settled." });
@@ -2115,7 +2281,9 @@ app.post("/api/splits/:id/reject", async (req, res, next) => {
       const split = groupRows.rows.find((row) => row.id === id);
       if (!split || split.status !== "pending") {
         await client.query("rollback");
-        return res.status(400).json({ error: "That split is already settled." });
+        return res
+          .status(400)
+          .json({ error: "That split is already settled." });
       }
 
       await client.query(
@@ -2168,7 +2336,8 @@ app.post("/api/income/early-wage", async (req, res, next) => {
     );
     if (!current.rows[0] || current.rows[0].prepaid) {
       return res.status(400).json({
-        error: "Set this month’s income first before adding next month’s wage early.",
+        error:
+          "Set this month’s income first before adding next month’s wage early.",
       });
     }
     if ((current.rows[0].early_wage || 0) > 0) {
@@ -2181,7 +2350,9 @@ app.post("/api/income/early-wage", async (req, res, next) => {
     if (req.body?.amount != null) {
       amount = Number(String(req.body.amount).trim().replace(/\s/g, ""));
       if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) {
-        return res.status(400).json({ error: "Enter the wage as a whole number." });
+        return res
+          .status(400)
+          .json({ error: "Enter the wage as a whole number." });
       }
     }
     if (!amount || amount <= 0) {
@@ -2207,13 +2378,17 @@ app.get("/api/transactions/search", async (req, res, next) => {
     const q = String(req.query?.q || "").trim();
     const category = String(req.query?.category || "").trim();
     const month = String(req.query?.month || "").trim();
-    const day = String(req.query?.day || "").trim().toLowerCase();
+    const day = String(req.query?.day || "")
+      .trim()
+      .toLowerCase();
     const bounds = month ? monthBounds(month) : null;
     if (month && !bounds) {
       return res.status(400).json({ error: "That month is not valid." });
     }
     if (day && day !== "weekday" && day !== "weekend") {
-      return res.status(400).json({ error: "Day filter must be weekday or weekend." });
+      return res
+        .status(400)
+        .json({ error: "Day filter must be weekday or weekend." });
     }
     if (!q && !category && !month && !day) {
       return res.json({ transactions: [] });
@@ -2265,18 +2440,31 @@ app.post("/api/transactions", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
     const amount = parseAmountInput(req.body?.amount);
-    const description = String(req.body?.description || "").trim().replace(/\s+/g, " ");
+    const description = String(req.body?.description || "")
+      .trim()
+      .replace(/\s+/g, " ");
     const category = String(req.body?.category || "");
     const spentOn = String(req.body?.spentOn || "");
-    if (!amount || !description || description.length > 180 || !await categoryExists(user.id, category) || !/^\d{4}-\d{2}-\d{2}$/.test(spentOn)) {
-      return res.status(400).json({ error: "Amount, note, category, and date are required." });
+    if (
+      !amount ||
+      !description ||
+      description.length > 180 ||
+      !(await categoryExists(user.id, category)) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(spentOn)
+    ) {
+      return res
+        .status(400)
+        .json({ error: "Amount, note, category, and date are required." });
     }
     const summaries = await monthSummaries(user.id);
     const openMonth = summaries[0]?.month || null;
-    const pastMonth = summaries.find((item) => item.month !== openMonth)?.month || null;
+    const pastMonth =
+      summaries.find((item) => item.month !== openMonth)?.month || null;
     const targetMonth = spentOn.slice(0, 7);
     if (openMonth && targetMonth < openMonth && targetMonth !== pastMonth) {
-      return res.status(400).json({ error: "You can add a line to this month or the past month." });
+      return res
+        .status(400)
+        .json({ error: "You can add a line to this month or the past month." });
     }
     const { rows } = await pool.query(
       "select coalesce(max(sort_order), 0) + 1 as next from transactions where user_id = $1",
@@ -2331,7 +2519,8 @@ app.patch("/api/transactions/:id", async (req, res, next) => {
        from transactions where id = $1 and user_id = $2`,
       [id, user.id],
     );
-    if (!current.rows[0]) return res.status(404).json({ error: "That line is gone." });
+    if (!current.rows[0])
+      return res.status(404).json({ error: "That line is gone." });
     const row = current.rows[0];
 
     const fields = [];
@@ -2343,11 +2532,16 @@ app.patch("/api/transactions/:id", async (req, res, next) => {
 
     if (req.body?.amount != null) {
       const amount = parseAmountInput(req.body.amount);
-      if (!amount) return res.status(400).json({ error: "Enter the amount as a whole number." });
+      if (!amount)
+        return res
+          .status(400)
+          .json({ error: "Enter the amount as a whole number." });
       set("amount", amount);
     }
     if (req.body?.description != null) {
-      const description = String(req.body.description).trim().replace(/\s+/g, " ");
+      const description = String(req.body.description)
+        .trim()
+        .replace(/\s+/g, " ");
       if (!description || description.length > 180) {
         return res.status(400).json({ error: "Write what the money was for." });
       }
@@ -2355,12 +2549,14 @@ app.patch("/api/transactions/:id", async (req, res, next) => {
     }
     if (req.body?.category != null) {
       const category = String(req.body.category);
-      if (!await categoryExists(user.id, category)) return res.status(400).json({ error: "That category does not exist." });
+      if (!(await categoryExists(user.id, category)))
+        return res.status(400).json({ error: "That category does not exist." });
       set("category_slug", category);
     }
     if (req.body?.spentOn != null) {
       const spentOn = String(req.body.spentOn);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(spentOn)) return res.status(400).json({ error: "That date is not valid." });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(spentOn))
+        return res.status(400).json({ error: "That date is not valid." });
       set("spent_on", spentOn);
       set("weekend", isWeekendIso(spentOn));
     }
@@ -2369,15 +2565,18 @@ app.patch("/api/transactions/:id", async (req, res, next) => {
       set("fixed", nextFixed);
       if (nextFixed && !row.fixed_template_id) {
         const spentOn = String(req.body?.spentOn || row.spent_on);
-        const amount = req.body?.amount != null
-          ? parseAmountInput(req.body.amount)
-          : row.amount;
-        const description = req.body?.description != null
-          ? String(req.body.description).trim().replace(/\s+/g, " ")
-          : row.description;
-        const category = req.body?.category != null
-          ? String(req.body.category)
-          : row.category_slug;
+        const amount =
+          req.body?.amount != null
+            ? parseAmountInput(req.body.amount)
+            : row.amount;
+        const description =
+          req.body?.description != null
+            ? String(req.body.description).trim().replace(/\s+/g, " ")
+            : row.description;
+        const category =
+          req.body?.category != null
+            ? String(req.body.category)
+            : row.category_slug;
         const dayOfMonth = Math.min(
           31,
           Math.max(1, Number(spentOn.slice(-2)) || 1),
@@ -2416,8 +2615,12 @@ app.delete("/api/transactions/:id", async (req, res, next) => {
       "select to_char(spent_on, 'YYYY-MM') as month from transactions where id = $1 and user_id = $2",
       [id, user.id],
     );
-    if (!current.rows[0]) return res.status(404).json({ error: "That line is gone." });
-    await pool.query("delete from transactions where id = $1 and user_id = $2", [id, user.id]);
+    if (!current.rows[0])
+      return res.status(404).json({ error: "That line is gone." });
+    await pool.query(
+      "delete from transactions where id = $1 and user_id = $2",
+      [id, user.id],
+    );
     res.json(await loadMonth(user.id, current.rows[0].month));
   } catch (error) {
     next(error);
@@ -2434,7 +2637,9 @@ if (fs.existsSync(clientDist)) {
 app.use((error, _req, res, _next) => {
   const status = error.status || 500;
   if (status >= 500) console.error(error);
-  res.status(status).json({ error: status >= 500 ? "The ledger could not be updated." : error.message });
+  res.status(status).json({
+    error: status >= 500 ? "The ledger could not be updated." : error.message,
+  });
 });
 
 async function waitForDb() {
