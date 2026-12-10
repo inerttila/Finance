@@ -76,6 +76,18 @@ export async function ensureSchema(pool) {
     create index if not exists savings_transfers_user_idx
       on savings_transfers (user_id, transferred_on desc, id desc);
 
+    create table if not exists site_money_entries (
+      id serial primary key,
+      user_id int not null references users(id) on delete cascade,
+      title text not null,
+      amount int not null check (amount > 0),
+      received_on date not null,
+      created_at timestamptz not null default now()
+    );
+
+    create index if not exists site_money_entries_user_idx
+      on site_money_entries (user_id, received_on desc, id desc);
+
     create table if not exists bill_splits (
       id serial primary key,
       from_user_id int not null references users(id) on delete cascade,

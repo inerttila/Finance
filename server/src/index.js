@@ -182,6 +182,134 @@ function mapSavingsTransfer(row) {
   };
 }
 
+function mapSiteMoneyEntry(row) {
+  return {
+    id: row.id,
+    title: row.title || "Added money",
+    amount: row.amount,
+    date: row.received_on,
+  };
+}
+
+async function listSiteMoneyEntries(userId) {
+  await backfillSiteMoneyEntries(userId);
+  const { rows } = await pool.query(
+    `select id, title, amount,
+            to_char(received_on, 'YYYY-MM-DD') as received_on
+     from site_money_entries
+     where user_id = $1
+     order by received_on desc, id desc`,
+    [userId],
+  );
+  return rows.map(mapSiteMoneyEntry);
+}
+
+async function backfillSiteMoneyEntries(userId) {
+  await pool.query(
+    `insert into site_money_entries (user_id, title, amount, received_on)
+     select i.user_id,
+            'Added money',
+            i.site_amount,
+            i.month
+     from income i
+     where i.user_id = $1
+       and i.site_amount > 0
+       and not exists (
+         select 1
+         from site_money_entries s
+         where s.user_id = i.user_id
+           and date_trunc('month', s.received_on)::date = i.month
+       )`,
+    [userId],
+  );
+}
+
+function cleanSiteMoneyTitle(value) {
+  const title = String(value || "").trim().replace(/\s+/g, " ");
+  if (!title || title.length > 80) return null;
+  return title;
+}
+
+function parseSiteMoneyEntries(rawEntries, monthKey) {
+  const bounds = monthBounds(monthKey);
+  if (!bounds) return { error: "Pick a month for money in." };
+  if (!Array.isArray(rawEntries)) {
+    return { error: "Enter the site money as a whole number." };
+  }
+  const entries = [];
+  let total = 0;
+  for (const item of rawEntries) {
+    const title = cleanSiteMoneyTitle(item?.title) || "Added money";
+    const amount = Number(String(item?.amount ?? "").trim().replace(/\s/g, ""));
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return { error: "Enter each money-in amount as a whole number." };
+    }
+    if (amount > 100_000_000) {
+      return { error: "Money in can’t total more than 100 000 000." };
+    }
+    const dateText = String(item?.date || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText) || !dateText.startsWith(bounds.key)) {
+      return { error: "Pick a date in this month for money in." };
+    }
+    total += amount;
+    if (total > 100_000_000) {
+      return { error: "Money in can’t total more than 100 000 000." };
+    }
+    entries.push({ title, amount, date: dateText });
+  }
+  return { bounds, entries, total };
+}
+
+async function replaceSiteMoneyEntries(userId, monthKey, rawEntries) {
+  const parsed = parseSiteMoneyEntries(rawEntries, monthKey);
+  if (parsed.error) return parsed;
+
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query(
+      `delete from site_money_entries
+       where user_id = $1
+         and received_on >= $2::date
+         and received_on < $3::date`,
+      [userId, parsed.bounds.start, parsed.bounds.next],
+    );
+    for (const entry of parsed.entries) {
+      await client.query(
+        `insert into site_money_entries (user_id, title, amount, received_on)
+         values ($1, $2, $3, $4::date)`,
+        [userId, entry.title, entry.amount, entry.date],
+      );
+    }
+    const existing = await client.query(
+      "select amount, prepaid, early_wage, next_amount from income where user_id = $1 and month = $2",
+      [userId, parsed.bounds.start],
+    );
+    await client.query(
+      `insert into income (user_id, month, amount, site_amount, prepaid, early_wage, next_amount)
+       values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict (user_id, month) do update
+       set site_amount = excluded.site_amount`,
+      [
+        userId,
+        parsed.bounds.start,
+        existing.rows[0]?.amount ?? 0,
+        parsed.total,
+        Boolean(existing.rows[0]?.prepaid),
+        existing.rows[0]?.early_wage ?? 0,
+        existing.rows[0]?.next_amount ?? null,
+      ],
+    );
+    await client.query("commit");
+    return { ok: true };
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 function mapBillSplit(row, kind = null) {
   const amountTotal = row.amount_total;
   const amountFriend = row.amount_friend;
@@ -1034,6 +1162,7 @@ async function loadMonth(userId, month) {
     transactions,
     fixedTemplates: await listFixedTemplates(userId),
     savings: await listSavingsTransfers(userId),
+    siteEntries: await listSiteMoneyEntries(userId),
     pendingSplits: await listPendingSplitGroupsForUser(userId, bounds.key),
     splitInbox: await listSplitInboxForUser(userId),
   };
@@ -1166,6 +1295,7 @@ app.delete("/api/users/me", async (req, res, next) => {
       await client.query("delete from transactions where user_id = $1", [user.id]);
       await client.query("delete from fixed_templates where user_id = $1", [user.id]);
       await client.query("delete from savings_transfers where user_id = $1", [user.id]);
+      await client.query("delete from site_money_entries where user_id = $1", [user.id]);
       await client.query("delete from income where user_id = $1", [user.id]);
       await client.query("delete from categories where user_id = $1", [user.id]);
       await client.query("delete from users where id = $1", [user.id]);
@@ -1384,61 +1514,6 @@ app.post("/api/savings", async (req, res, next) => {
   }
 });
 
-app.post("/api/savings/import", async (req, res, next) => {
-  try {
-    const user = await resolveUserId(req);
-    const existing = await listSavingsTransfers(user.id);
-    if (existing.length > 0) {
-      res.set("Cache-Control", "private, no-store");
-      return res.json({
-        imported: 0,
-        skipped: true,
-        savings: existing,
-        ledger: await loadMonth(user.id),
-      });
-    }
-
-    const incoming = Array.isArray(req.body?.entries) ? req.body.entries : [];
-    const cleaned = [];
-    for (const entry of incoming) {
-      const amount = parseAmountInput(entry?.amount);
-      const date = String(entry?.date || "").trim();
-      const direction = entry?.direction === "out" ? "out" : "in";
-      if (!amount || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-      cleaned.push({ amount, date, direction });
-    }
-    cleaned.sort((a, b) => a.date.localeCompare(b.date));
-
-    const client = await pool.connect();
-    try {
-      await client.query("begin");
-      for (const entry of cleaned) {
-        await client.query(
-          `insert into savings_transfers (user_id, amount, direction, transferred_on)
-           values ($1, $2, $3, $4::date)`,
-          [user.id, entry.amount, entry.direction, entry.date],
-        );
-      }
-      await client.query("commit");
-    } catch (error) {
-      await client.query("rollback");
-      throw error;
-    } finally {
-      client.release();
-    }
-
-    res.set("Cache-Control", "private, no-store");
-    res.status(201).json({
-      imported: cleaned.length,
-      skipped: false,
-      savings: await listSavingsTransfers(user.id),
-      ledger: await loadMonth(user.id),
-    });
-  } catch (error) {
-    next(error);
-  }
-});
-
 app.post("/api/fixed-templates", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
@@ -1636,29 +1711,15 @@ app.put("/api/income", async (req, res, next) => {
     }
 
     const hasAmount = req.body?.amount != null;
-    const hasSite = req.body?.site != null;
     const scheduleNext = Boolean(req.body?.scheduleNext);
-    if (!hasAmount && !hasSite) {
+    if (!hasAmount) {
       return res.status(400).json({ error: "Enter the net as a whole number." });
     }
 
-    const amount = hasAmount
-      ? Number(String(req.body.amount).trim().replace(/\s/g, ""))
-      : null;
-    const site = hasSite
-      ? Number(String(req.body.site).trim().replace(/\s/g, ""))
-      : null;
+    const amount = Number(String(req.body.amount).trim().replace(/\s/g, ""));
 
-    if (hasAmount && (!Number.isInteger(amount) || amount < 0 || amount > 100_000_000)) {
+    if (!Number.isInteger(amount) || amount < 0 || amount > 100_000_000) {
       return res.status(400).json({ error: "Enter the net as a whole number." });
-    }
-    if (hasSite && (!Number.isInteger(site) || site < 0)) {
-      return res.status(400).json({ error: "Enter the site money as a whole number." });
-    }
-    if (hasSite && site > 100_000_000) {
-      return res.status(400).json({
-        error: "Money in can’t total more than 100 000 000.",
-      });
     }
 
     const existing = await pool.query(
@@ -1666,14 +1727,11 @@ app.put("/api/income", async (req, res, next) => {
       [user.id, bounds.start],
     );
     const currentAmount = existing.rows[0]?.amount ?? 0;
-    const nextSite = hasSite ? site : (existing.rows[0]?.site_amount ?? 0);
+    const nextSite = existing.rows[0]?.site_amount ?? 0;
     const prepaid = Boolean(existing.rows[0]?.prepaid);
     const earlyWage = existing.rows[0]?.early_wage ?? 0;
 
     if (scheduleNext) {
-      if (!hasAmount) {
-        return res.status(400).json({ error: "Enter the net as a whole number." });
-      }
       const summaries = await monthSummaries(user.id);
       const openMonth = summaries[0]?.month || null;
       if (openMonth && bounds.key !== openMonth) {
@@ -1691,16 +1749,31 @@ app.put("/api/income", async (req, res, next) => {
       return res.json(await loadMonth(user.id, bounds.key));
     }
 
-    const nextAmount = hasAmount ? amount : currentAmount;
     await pool.query(
       `insert into income (user_id, month, amount, site_amount, prepaid, early_wage)
        values ($1, $2, $3, $4, $5, $6)
        on conflict (user_id, month) do update
-       set amount = excluded.amount,
-           site_amount = excluded.site_amount`,
-      [user.id, bounds.start, nextAmount, nextSite, prepaid, earlyWage],
+       set amount = excluded.amount`,
+      [user.id, bounds.start, amount, nextSite, prepaid, earlyWage],
     );
     res.json(await loadMonth(user.id, bounds.key));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/site-money", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const result = await replaceSiteMoneyEntries(
+      user.id,
+      req.body?.month,
+      req.body?.entries,
+    );
+    if (result.error) {
+      return res.status(400).json({ error: result.error });
+    }
+    res.json(await loadMonth(user.id, String(req.body?.month || "").trim()));
   } catch (error) {
     next(error);
   }

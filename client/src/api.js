@@ -79,10 +79,17 @@ export function saveIncome(month, amount, options = {}) {
   });
 }
 
-export function saveSiteMoney(month, site) {
-  return request("/api/income", {
+export function saveSiteMoney(month, entries) {
+  return request("/api/site-money", {
     method: "PUT",
-    body: JSON.stringify({ month, site }),
+    body: JSON.stringify({
+      month,
+      entries: (entries || []).map((entry) => ({
+        title: entry.title,
+        amount: entry.amount,
+        date: entry.date,
+      })),
+    }),
   });
 }
 
@@ -171,13 +178,6 @@ export function createSavingsTransfer(payload) {
   return request("/api/savings", {
     method: "POST",
     body: JSON.stringify(payload),
-  });
-}
-
-export function importSavings(entries) {
-  return request("/api/savings/import", {
-    method: "POST",
-    body: JSON.stringify({ entries }),
   });
 }
 

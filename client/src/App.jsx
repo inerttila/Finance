@@ -13,7 +13,6 @@ import {
   getCategoryDefaults,
   getSession,
   getStoredUserId,
-  importSavings,
   openNextMonth,
   renameCategory,
   claimEarlyWage,
@@ -190,76 +189,32 @@ const SAVINGS_CATEGORY = {
   color: "#221e18",
 };
 
-function siteEntriesKey(userId, month) {
-  return `finance-site-entries:${userId || "anon"}:${month || ""}`;
-}
-
 function normalizeSiteEntry(entry, month) {
   return {
-    ...entry,
-    title: entry.title || DEFAULT_SITE_TITLE,
+    id: entry.id,
+    title: String(entry.title || "").trim() || DEFAULT_SITE_TITLE,
     amount: Number(entry.amount) || 0,
     date: entry.date || defaultDateInMonth(month),
   };
 }
 
-function writeSiteEntries(userId, month, entries) {
-  localStorage.setItem(siteEntriesKey(userId, month), JSON.stringify(entries));
+function siteEntriesForMonth(entries, month) {
+  const key = String(month || "").slice(0, 7);
+  return (entries || [])
+    .filter((entry) => String(entry.date || "").startsWith(key))
+    .map((entry) => normalizeSiteEntry(entry, month));
 }
 
 function siteEntriesTotal(entries) {
   return entries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 }
 
-function clearSiteEntries(userId, month) {
-  localStorage.removeItem(siteEntriesKey(userId, month));
-}
-
-function seedSiteEntries(userId, month, amount) {
-  const seeded = [
-    normalizeSiteEntry(
-      {
-        id: "seed",
-        title: DEFAULT_SITE_TITLE,
-        amount,
-        date: defaultDateInMonth(month),
-      },
-      month,
-    ),
-  ];
-  writeSiteEntries(userId, month, seeded);
-  return seeded;
-}
-
-/** Local breakdown must match the server total; otherwise trust the server. */
-function readSiteEntries(userId, month, fallbackAmount = 0) {
-  const serverTotal = Number(fallbackAmount) || 0;
-  try {
-    const raw = localStorage.getItem(siteEntriesKey(userId, month));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const entries = parsed.map((entry) =>
-          normalizeSiteEntry(entry, month),
-        );
-        if (siteEntriesTotal(entries) === serverTotal) return entries;
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  if (serverTotal > 0) return seedSiteEntries(userId, month, serverTotal);
-  clearSiteEntries(userId, month);
-  return [];
-}
-
-function draftAddSiteEntry(userId, month, title, amount, date, fallbackAmount = 0) {
-  const entries = readSiteEntries(userId, month, fallbackAmount);
+function draftAddSiteEntry(entries, month, title, amount, date) {
   return [
     ...entries,
     normalizeSiteEntry(
       {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: `new-${Date.now()}`,
         title: (title || "").trim() || DEFAULT_SITE_TITLE,
         amount,
         date: date || defaultDateInMonth(month),
@@ -269,14 +224,7 @@ function draftAddSiteEntry(userId, month, title, amount, date, fallbackAmount = 
   ];
 }
 
-function draftUpdateSiteEntry(
-  userId,
-  month,
-  entryId,
-  patch,
-  fallbackAmount = 0,
-) {
-  const entries = readSiteEntries(userId, month, fallbackAmount);
+function draftUpdateSiteEntry(entries, month, entryId, patch) {
   return entries.map((entry) =>
     entry.id === entryId
       ? normalizeSiteEntry(
@@ -294,10 +242,8 @@ function draftUpdateSiteEntry(
   );
 }
 
-function draftDeleteSiteEntry(userId, month, entryId, fallbackAmount = 0) {
-  return readSiteEntries(userId, month, fallbackAmount).filter(
-    (entry) => entry.id !== entryId,
-  );
+function draftDeleteSiteEntry(entries, entryId) {
+  return entries.filter((entry) => entry.id !== entryId);
 }
 
 function parseSiteAmount(value) {
@@ -310,10 +256,6 @@ function parseSiteAmount(value) {
   return amount;
 }
 
-function savingsKey(userId) {
-  return `finance-savings:${userId || "anon"}`;
-}
-
 function normalizeSavingsEntry(entry) {
   return {
     id: entry.id,
@@ -321,30 +263,6 @@ function normalizeSavingsEntry(entry) {
     date: entry.date || "",
     direction: entry.direction === "out" ? "out" : "in",
   };
-}
-
-function readLocalSavingsEntries(userId) {
-  try {
-    const raw = localStorage.getItem(savingsKey(userId));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed.map(normalizeSavingsEntry);
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return [];
-}
-
-function clearLocalSavingsEntries(userId) {
-  try {
-    localStorage.removeItem(savingsKey(userId));
-    localStorage.setItem(`finance-savings-migrated:${userId || "anon"}`, "1");
-  } catch {
-    /* ignore */
-  }
 }
 
 function savingsBalance(entries) {
@@ -502,23 +420,45 @@ function writePulsePrefs(userId, prefs) {
   localStorage.setItem(pulsePrefsKey(userId), JSON.stringify(prefs));
 }
 
+const OBSOLETE_LOCAL_PREFIXES = [
+  "finance-savings:",
+  "finance-savings-migrated:",
+  "finance-site-entries:",
+];
+
+function isObsoleteLocalKey(key) {
+  return OBSOLETE_LOCAL_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/** Drop old browser-only money data that now lives on the server. */
+function purgeObsoleteLocalData() {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && isObsoleteLocalKey(key)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
 function clearFinanceLocalData(userId) {
   const id = userId || "anon";
   const exact = new Set([
-    savingsKey(id),
     heroPrefsKey(id),
     pulsePrefsKey(id),
     quickCategoriesKey(id),
     `finance-pie-open:${id}`,
     `finance-categories-open:${id}`,
   ]);
-  const sitePrefix = `finance-site-entries:${id}:`;
   try {
     const keys = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
       if (!key) continue;
-      if (exact.has(key) || key.startsWith(sitePrefix)) keys.push(key);
+      if (exact.has(key) || isObsoleteLocalKey(key)) keys.push(key);
     }
     for (const key of keys) localStorage.removeItem(key);
     if (
@@ -858,10 +798,15 @@ export default function App() {
 
   const filtersOn = category !== "all" || query.trim() !== "";
 
+  const allSiteEntries = useMemo(
+    () => (data?.siteEntries || []).map((entry) => normalizeSiteEntry(entry, data?.month)),
+    [data?.siteEntries, data?.month],
+  );
+
   const siteEntries = useMemo(() => {
     if (!data) return [];
-    return readSiteEntries(userId, data.month, data.site || 0);
-  }, [data, userId, data?.month, data?.site]);
+    return siteEntriesForMonth(allSiteEntries, data.month);
+  }, [allSiteEntries, data]);
 
   const savingsEntries = useMemo(
     () => (data?.savings || []).map(normalizeSavingsEntry),
@@ -869,27 +814,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!userId || !data) return undefined;
-    let cancelled = false;
-    const local = readLocalSavingsEntries(userId);
-    if (!local.length) return undefined;
-    if ((data.savings || []).length > 0) {
-      clearLocalSavingsEntries(userId);
-      return undefined;
-    }
-    importSavings(local)
-      .then((payload) => {
-        if (cancelled) return;
-        clearLocalSavingsEntries(userId);
-        if (payload?.ledger) applyPayload(payload.ledger);
-      })
-      .catch(() => {
-        /* keep local copy if import fails; retry next load */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, data?.user?.id]);
+    purgeObsoleteLocalData();
+  }, []);
 
   const savingsFlow = useMemo(
     () => savingsMonthFlow(savingsEntries, data?.month),
@@ -1580,9 +1506,8 @@ export default function App() {
                       <MoneyInRow
                         key={entry.id}
                         entry={entry}
-                        userId={userId}
                         month={data.month}
-                        currentTotal={data.site || 0}
+                        monthEntries={siteEntries}
                         editing={editingId === `money-in:${entry.id}`}
                         onEdit={() => setEditingId(`money-in:${entry.id}`)}
                         onCancel={() => setEditingId(null)}
@@ -1648,6 +1573,7 @@ export default function App() {
             categories={data.categories}
             monthList={data.monthList || []}
             savingsEntries={savingsEntries}
+            siteEntries={allSiteEntries}
             onOpenMonth={(monthKey) => {
               showMonth(monthKey);
               setAppTab("expenses");
@@ -1892,6 +1818,7 @@ function SearchPanel({
   categories,
   monthList,
   savingsEntries = [],
+  siteEntries = [],
   onOpenMonth,
   onError,
 }) {
@@ -1917,13 +1844,12 @@ function SearchPanel({
       const key = String(entry.date || "").slice(0, 7);
       if (key) keys.add(key);
     }
-    for (const item of monthList || []) {
-      if (readSiteEntries(userId, item.month, 0).length > 0) {
-        keys.add(item.month);
-      }
+    for (const entry of siteEntries) {
+      const key = String(entry.date || "").slice(0, 7);
+      if (key) keys.add(key);
     }
     return [...keys].sort((a, b) => b.localeCompare(a));
-  }, [monthList, userId, savingsEntries]);
+  }, [monthList, savingsEntries, siteEntries]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1968,26 +1894,23 @@ function SearchPanel({
           }
         }
         if (!category) {
-          for (const monthItem of monthList || []) {
-            if (monthFilter && monthItem.month !== monthFilter) continue;
-            for (const entry of readSiteEntries(userId, monthItem.month, 0)) {
-              if (!inDay(entry.date)) continue;
-              if (
-                matchesSearchNeedle(
-                  `${entry.title} money in`,
-                  lower,
-                  entry.amount,
-                )
-              ) {
-                local.push({
-                  kind: "money-in",
-                  id: `money-in:${monthItem.month}:${entry.id}`,
-                  amount: entry.amount,
-                  description: entry.title,
-                  spentOn: entry.date,
-                  people: [],
-                });
-              }
+          for (const entry of siteEntries) {
+            if (!inMonth(entry.date) || !inDay(entry.date)) continue;
+            if (
+              matchesSearchNeedle(
+                `${entry.title} money in`,
+                lower,
+                entry.amount,
+              )
+            ) {
+              local.push({
+                kind: "money-in",
+                id: `money-in:${entry.id}`,
+                amount: entry.amount,
+                description: entry.title,
+                spentOn: entry.date,
+                people: [],
+              });
             }
           }
         }
@@ -2011,19 +1934,16 @@ function SearchPanel({
           }
         }
         if (!category) {
-          for (const monthItem of monthList || []) {
-            if (monthFilter && monthItem.month !== monthFilter) continue;
-            for (const entry of readSiteEntries(userId, monthItem.month, 0)) {
-              if (!inDay(entry.date)) continue;
-              local.push({
-                kind: "money-in",
-                id: `money-in:${monthItem.month}:${entry.id}`,
-                amount: entry.amount,
-                description: entry.title,
-                spentOn: entry.date,
-                people: [],
-              });
-            }
+          for (const entry of siteEntries) {
+            if (!inMonth(entry.date) || !inDay(entry.date)) continue;
+            local.push({
+              kind: "money-in",
+              id: `money-in:${entry.id}`,
+              amount: entry.amount,
+              description: entry.title,
+              spentOn: entry.date,
+              people: [],
+            });
           }
         }
       }
@@ -2078,6 +1998,7 @@ function SearchPanel({
     userId,
     monthList,
     savingsEntries,
+    siteEntries,
     onError,
   ]);
 
@@ -3246,15 +3167,14 @@ function BalanceChart({ points, income }) {
 }
 
 function SiteMoneyForm({
-  userId,
   month,
-  currentTotal = 0,
+  monthEntries = [],
   onSaved,
   onError,
   onCancel,
 }) {
   const bounds = monthDayBounds(month);
-  const [title, setTitle] = useState(DEFAULT_SITE_TITLE);
+  const [title, setTitle] = useState("");
   const [siteValue, setSiteValue] = useState("");
   const [spentOn, setSpentOn] = useState(() => defaultDateInMonth(month));
   const [saving, setSaving] = useState(false);
@@ -3268,17 +3188,13 @@ function SiteMoneyForm({
       );
       return;
     }
-    if (!title.trim()) {
-      onError("Give this money-in a title.");
-      return;
-    }
+    const cleanTitle = title.trim() || DEFAULT_SITE_TITLE;
     const entries = draftAddSiteEntry(
-      userId,
+      monthEntries,
       month,
-      title,
+      cleanTitle,
       parsed,
       spentOn,
-      currentTotal,
     );
     const total = siteEntriesTotal(entries);
     if (total > MAX_SITE_MONEY) {
@@ -3289,9 +3205,7 @@ function SiteMoneyForm({
     }
     setSaving(true);
     try {
-      const payload = await saveSiteMoney(month, total);
-      writeSiteEntries(userId, month, entries);
-      onSaved(payload);
+      onSaved(await saveSiteMoney(month, entries));
       onError("");
     } catch (err) {
       onError(err.message);
@@ -3445,9 +3359,8 @@ function Hero({
         )}
         {siteOpen && (
           <SiteMoneyForm
-            userId={userId}
             month={data.month}
-            currentTotal={site}
+            monthEntries={siteEntriesForMonth(data.siteEntries || [], data.month)}
             onSaved={(payload) => {
               onSaved(payload);
               setSiteOpen(false);
@@ -3569,9 +3482,8 @@ function SavingsLedgerRow({ entry, direction }) {
 
 function MoneyInRow({
   entry,
-  userId,
   month,
-  currentTotal,
+  monthEntries = [],
   editing,
   onEdit,
   onCancel,
@@ -3605,21 +3517,12 @@ function MoneyInRow({
       );
       return;
     }
-    if (!draft.title.trim()) {
-      onError("Give this money-in a title.");
-      return;
-    }
-    const entries = draftUpdateSiteEntry(
-      userId,
-      month,
-      entry.id,
-      {
-        title: draft.title,
-        amount,
-        date: draft.date,
-      },
-      currentTotal,
-    );
+    const cleanTitle = draft.title.trim() || DEFAULT_SITE_TITLE;
+    const entries = draftUpdateSiteEntry(monthEntries, month, entry.id, {
+      title: cleanTitle,
+      amount,
+      date: draft.date,
+    });
     const total = siteEntriesTotal(entries);
     if (total > MAX_SITE_MONEY) {
       onError(
@@ -3629,9 +3532,7 @@ function MoneyInRow({
     }
     setSaving(true);
     try {
-      const payload = await saveSiteMoney(month, total);
-      writeSiteEntries(userId, month, entries);
-      onSaved(payload);
+      onSaved(await saveSiteMoney(month, entries));
       onError("");
     } catch (err) {
       onError(err.message);
@@ -3643,15 +3544,8 @@ function MoneyInRow({
   async function confirmDeleteEntry() {
     setDeleting(true);
     try {
-      const entries = draftDeleteSiteEntry(
-        userId,
-        month,
-        entry.id,
-        currentTotal,
-      );
-      const payload = await saveSiteMoney(month, siteEntriesTotal(entries));
-      writeSiteEntries(userId, month, entries);
-      onSaved(payload);
+      const entries = draftDeleteSiteEntry(monthEntries, entry.id);
+      onSaved(await saveSiteMoney(month, entries));
       onError("");
       setConfirmDelete(false);
     } catch (err) {
