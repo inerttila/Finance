@@ -10,6 +10,11 @@ export async function ensureSchema(pool) {
     alter table users add column if not exists auth_id text;
     create unique index if not exists users_auth_id_unique on users (auth_id);
 
+    alter table users add column if not exists currency text not null default 'ALL';
+    alter table users drop constraint if exists users_currency_check;
+    alter table users add constraint users_currency_check
+      check (currency in ('EUR', 'USD', 'ALL'));
+
     create table if not exists categories (
       user_id int not null references users(id),
       slug text not null,

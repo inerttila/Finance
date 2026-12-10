@@ -125,15 +125,32 @@ export async function resolveFiscalInvoice(raw) {
     }))
     .filter((item) => item.name && item.amount);
 
+  // Tatime / fiscal TotPrice and QR prc are always company/tax currency (ALL).
+  // Document currency (EUR, …) is metadata when the paper invoice was foreign.
+  const docCode = String(payload?.currency?.code || "ALL")
+    .trim()
+    .toUpperCase();
+  const exRate = Number(payload?.currency?.exRate);
+  const documentCurrency = ["ALL", "EUR", "USD"].includes(docCode)
+    ? docCode
+    : "ALL";
+
   return {
     description,
     amount,
+    amountAll: amount,
     spentOn,
     seller: payload?.seller?.name || null,
     tin: parsed.tin,
     iic: parsed.iic,
     invoiceNumber: payload?.invoiceNumber || null,
-    currency: payload?.currency?.code || "ALL",
+    // Amount currency for conversion — always ALL for fiscal totals.
+    currency: "ALL",
+    documentCurrency,
+    exRate:
+      Number.isFinite(exRate) && exRate > 0 && documentCurrency !== "ALL"
+        ? exRate
+        : null,
     items,
     totalPrice: amount,
     source: payload ? "tatime" : "qr",

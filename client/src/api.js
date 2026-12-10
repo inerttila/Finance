@@ -52,11 +52,25 @@ export function getCategoryDefaults() {
   return request("/api/category-defaults");
 }
 
-export function createUser(name, net, categories) {
+export function createUser(name, net, categories, currency = "EUR") {
   return request("/api/users", {
     method: "POST",
-    body: JSON.stringify({ name, net, categories }),
+    body: JSON.stringify({ name, net, categories, currency }),
   });
+}
+
+export function saveCurrency(currency, month) {
+  return request("/api/me/currency", {
+    method: "PUT",
+    body: JSON.stringify({
+      currency,
+      ...(month ? { month } : {}),
+    }),
+  });
+}
+
+export function getRates() {
+  return request("/api/rates");
 }
 
 export function deleteCurrentUser() {

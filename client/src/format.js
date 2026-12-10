@@ -1,10 +1,124 @@
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
+export const CURRENCIES = ["EUR", "USD", "ALL"];
+
+const SUFFIX = { ALL: "L", EUR: "€", USD: "$" };
+
+let displayCurrency = "ALL";
+let displayRates = { base: "ALL", rates: { ALL: 1, EUR: null, USD: null }, asOf: null };
+
+export function setMoneyDisplay(currency, rates) {
+  displayCurrency = normalizeCurrency(currency, "ALL");
+  displayRates = rates || displayRates;
+}
+
+export function getDisplayCurrency() {
+  return displayCurrency;
+}
+
+export function getDisplayRates() {
+  return displayRates;
+}
+
+export function normalizeCurrency(value, fallback = "ALL") {
+  const code = String(value || "").trim().toUpperCase();
+  return CURRENCIES.includes(code) ? code : fallback;
+}
+
+export function fromAll(amountAll, currency = displayCurrency, rates = displayRates) {
+  const code = normalizeCurrency(currency, "ALL");
+  const value = Number(amountAll);
+  if (!Number.isFinite(value)) return null;
+  if (code === "ALL") return Math.round(value);
+  const rate = Number(rates?.rates?.[code] ?? rates?.[code]);
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+  return Math.round(value * rate * 100) / 100;
+}
+
+export function toAll(amount, currency = displayCurrency, rates = displayRates) {
+  const code = normalizeCurrency(currency, "ALL");
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return null;
+  if (code === "ALL") {
+    const rounded = Math.round(value);
+    return Number.isInteger(rounded) ? rounded : null;
+  }
+  const rate = Number(rates?.rates?.[code] ?? rates?.[code]);
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+  return Math.round(value / rate);
+}
+
+function groupInteger(absInt) {
+  return String(absInt).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
+export function formatMoney(
+  amountAll,
+  currency = displayCurrency,
+  rates = displayRates,
+) {
+  const code = normalizeCurrency(currency, "ALL");
+  const converted = fromAll(amountAll, code, rates);
+  if (converted == null) {
+    // Fallback to ALL storage when rates are missing.
+    const value = Math.round(Number(amountAll) || 0);
+    const sign = value < 0 ? "-" : "";
+    return `${sign}${groupInteger(Math.abs(value))} L`;
+  }
+  const sign = converted < 0 ? "-" : "";
+  const abs = Math.abs(converted);
+  if (code === "ALL") {
+    return `${sign}${groupInteger(Math.round(abs))} ${SUFFIX.ALL}`;
+  }
+  const fixed = abs.toFixed(2);
+  const [whole, frac] = fixed.split(".");
+  return `${sign}${groupInteger(whole)}.${frac} ${SUFFIX[code]}`;
+}
+
+/** @deprecated Prefer formatMoney; still formats with the active display currency. */
 export function lek(amount) {
-  const value = Math.round(Number(amount) || 0);
+  return formatMoney(amount);
+}
+
+/** Format an amount already expressed in the user’s currency (not stored ALL). */
+export function formatUserAmount(amount, currency = displayCurrency) {
+  const code = normalizeCurrency(currency, "ALL");
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return formatMoney(0, code);
   const sign = value < 0 ? "-" : "";
-  return `${sign}${Math.abs(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ")} L`;
+  const abs = Math.abs(value);
+  if (code === "ALL") {
+    return `${sign}${groupInteger(Math.round(abs))} ${SUFFIX.ALL}`;
+  }
+  const fixed = abs.toFixed(2);
+  const [whole, frac] = fixed.split(".");
+  return `${sign}${groupInteger(whole)}.${frac} ${SUFFIX[code]}`;
+}
+
+export function moneyInputValue(
+  amountAll,
+  currency = displayCurrency,
+  rates = displayRates,
+) {
+  const converted = fromAll(amountAll, currency, rates);
+  if (converted == null) return "";
+  const code = normalizeCurrency(currency, "ALL");
+  if (code === "ALL") return String(Math.round(converted));
+  return Number.isInteger(converted) ? String(converted) : converted.toFixed(2);
+}
+
+export function currencySuffix(currency = displayCurrency) {
+  return SUFFIX[normalizeCurrency(currency, "ALL")] || "L";
+}
+
+export function formatRateHint(currency = displayCurrency, rates = displayRates) {
+  const code = normalizeCurrency(currency, "ALL");
+  if (code === "ALL") return "1 ALL = 1 L";
+  const rate = Number(rates?.rates?.[code]);
+  if (!Number.isFinite(rate) || rate <= 0) return "Rate unavailable";
+  const allPerUnit = Math.round(1 / rate);
+  return `1 ${code} ≈ ${groupInteger(allPerUnit)} L · 1 L ≈ ${rate.toFixed(5)} ${code}`;
 }
 
 export function formatDay(iso) {
@@ -37,6 +151,7 @@ export function monthDayBounds(key) {
   return {
     min: `${key}-01`,
     max: `${key}-${String(last).padStart(2, "0")}`,
+    last,
   };
 }
 
@@ -148,10 +263,39 @@ export function countLines(count) {
   return `${count} ${count === 1 ? "line" : "lines"}`;
 }
 
-export function parseMoney(value) {
-  const text = String(value).trim().replace(/\s/g, "");
-  if (!/^\d+$/.test(text)) return null;
-  const amount = Number(text);
-  if (amount <= 0) return null;
-  return amount;
+/** Parse a money input in the active (or given) display currency. Returns the numeric value to send to the API. */
+export function parseMoney(value, currency = displayCurrency) {
+  const text = String(value ?? "")
+    .trim()
+    .replace(/\s/g, "")
+    .replace(",", ".");
+  if (!text) return null;
+  const code = normalizeCurrency(currency, "ALL");
+  if (code === "ALL") {
+    if (!/^\d+$/.test(text)) return null;
+    const parsed = Number(text);
+    if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 100_000_000) {
+      return null;
+    }
+    return parsed;
+  }
+  // EUR/USD: up to 2 decimals (string-checked — avoids float traps like 1.10).
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000_000) {
+    return null;
+  }
+  return Math.round(parsed * 100) / 100;
+}
+
+export function parseMoneyAllowZero(value, currency = displayCurrency) {
+  const text = String(value ?? "")
+    .trim()
+    .replace(/\s/g, "")
+    .replace(",", ".");
+  if (!text) return null;
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  if (parsed === 0) return 0;
+  return parseMoney(value, currency);
 }

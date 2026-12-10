@@ -7,6 +7,13 @@ import pg from "pg";
 import { hexclaveServerApp } from "./hexclave/server.js";
 import { resolveFiscalInvoice } from "./invoice.js";
 import { CATEGORIES, isWeekendIso } from "./parse.js";
+import {
+  fromAll,
+  getRates,
+  isCurrency,
+  normalizeCurrency,
+  parseUserAmount,
+} from "./rates.js";
 import { ensureSchema } from "./schema.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -51,10 +58,31 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 
+const MONEY_SUFFIX = { ALL: "L", EUR: "€", USD: "$" };
+
 function lek(amount) {
-  return `${Math.round(amount)
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, " ")} L`;
+  return formatMoney(amount, "ALL");
+}
+
+function formatMoney(amountAll, currency = "ALL", rates = null) {
+  const code = normalizeCurrency(currency, "ALL");
+  const converted =
+    code === "ALL" ? Math.round(Number(amountAll) || 0) : fromAll(amountAll, code, rates);
+  if (converted == null) {
+    const value = Math.round(Number(amountAll) || 0);
+    const sign = value < 0 ? "-" : "";
+    return `${sign}${Math.abs(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ")} L`;
+  }
+  const sign = converted < 0 ? "-" : "";
+  const abs = Math.abs(converted);
+  if (code === "ALL") {
+    return `${sign}${Math.round(abs)
+      .toString()
+      .replace(/\B(?=(\d{3})+(?!\d))/g, " ")} ${MONEY_SUFFIX.ALL}`;
+  }
+  const fixed = abs.toFixed(2);
+  const [whole, frac] = fixed.split(".");
+  return `${sign}${whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ")}.${frac} ${MONEY_SUFFIX[code]}`;
 }
 
 function monthBounds(month) {
@@ -66,8 +94,8 @@ function monthBounds(month) {
   const start = `${key}-01`;
   const next =
     monthNumber === 12
-      ? `${year + 1}-01-01`
-      : `${year}-${String(monthNumber + 1).padStart(2, "0")}-01`;
+    ? `${year + 1}-01-01`
+    : `${year}-${String(monthNumber + 1).padStart(2, "0")}-01`;
   return { key, start, next };
 }
 
@@ -97,14 +125,23 @@ function resolveNextMonth(latest, force) {
   return latest.month;
 }
 
-function parseAmountInput(value) {
-  const text = String(value ?? "")
-    .trim()
-    .replace(/\s/g, "");
-  if (!/^\d+$/.test(text)) return null;
-  const amount = Number(text);
-  if (amount <= 0 || amount > 100_000_000) return null;
-  return amount;
+function parseAmountInput(value, currency = "ALL", rates = null, options = {}) {
+  if (normalizeCurrency(currency, "ALL") === "ALL" && !rates) {
+    const text = String(value ?? "")
+      .trim()
+      .replace(/\s/g, "");
+    if (!/^\d+$/.test(text)) return null;
+    const amount = Number(text);
+    if (amount <= 0 || amount > 100_000_000) return null;
+    return amount;
+  }
+  return parseUserAmount(value, currency, rates, options);
+}
+
+async function parseUserMoney(value, user, options = {}) {
+  const rates = await getRates();
+  const amount = parseUserAmount(value, user.currency, rates, options);
+  return { amount, rates };
 }
 
 function mapTx(row) {
@@ -241,7 +278,7 @@ function cleanSiteMoneyTitle(value) {
   return title;
 }
 
-function parseSiteMoneyEntries(rawEntries, monthKey) {
+function parseSiteMoneyEntries(rawEntries, monthKey, currency = "ALL", rates = null) {
   const bounds = monthBounds(monthKey);
   if (!bounds) return { error: "Pick a month for money in." };
   if (!Array.isArray(rawEntries)) {
@@ -251,13 +288,9 @@ function parseSiteMoneyEntries(rawEntries, monthKey) {
   let total = 0;
   for (const item of rawEntries) {
     const title = cleanSiteMoneyTitle(item?.title) || "Added money";
-    const amount = Number(
-      String(item?.amount ?? "")
-        .trim()
-        .replace(/\s/g, ""),
-    );
-    if (!Number.isInteger(amount) || amount <= 0) {
-      return { error: "Enter each money-in amount as a whole number." };
+    const amount = parseAmountInput(item?.amount, currency, rates);
+    if (!amount) {
+      return { error: "Enter each money-in amount as a positive number." };
     }
     if (amount > 100_000_000) {
       return { error: "Money in can’t total more than 100 000 000." };
@@ -278,8 +311,16 @@ function parseSiteMoneyEntries(rawEntries, monthKey) {
   return { bounds, entries, total };
 }
 
-async function replaceSiteMoneyEntries(userId, monthKey, rawEntries) {
-  const parsed = parseSiteMoneyEntries(rawEntries, monthKey);
+async function replaceSiteMoneyEntries(userId, monthKey, rawEntries, currency = "ALL") {
+  let rates = null;
+  try {
+    rates = await getRates();
+  } catch {
+    if (normalizeCurrency(currency, "ALL") !== "ALL") {
+      return { error: "Exchange rates are unavailable right now." };
+    }
+  }
+  const parsed = parseSiteMoneyEntries(rawEntries, monthKey, currency, rates);
   if (parsed.error) return parsed;
 
   const client = await pool.connect();
@@ -910,6 +951,7 @@ function mapUser(row) {
     id: row.id,
     name: row.name,
     authId: row.auth_id || null,
+    currency: normalizeCurrency(row.currency, "ALL"),
     initial:
       String(row.name || "?")
         .trim()
@@ -928,14 +970,14 @@ function mapAuthUser(authUser) {
 
 async function listUsers() {
   const { rows } = await pool.query(
-    "select id, name, auth_id from users order by id",
+    "select id, name, auth_id, currency from users order by id",
   );
   return rows.map(mapUser);
 }
 
 async function getUser(id) {
   const { rows } = await pool.query(
-    "select id, name, auth_id from users where id = $1",
+    "select id, name, auth_id, currency from users where id = $1",
     [id],
   );
   return rows[0] ? mapUser(rows[0]) : null;
@@ -943,10 +985,23 @@ async function getUser(id) {
 
 async function getUserByAuthId(authId) {
   const { rows } = await pool.query(
-    "select id, name, auth_id from users where auth_id = $1",
+    "select id, name, auth_id, currency from users where auth_id = $1",
     [authId],
   );
   return rows[0] ? mapUser(rows[0]) : null;
+}
+
+async function ratesPayload() {
+  try {
+    return await getRates();
+  } catch {
+    return {
+      base: "ALL",
+      rates: { ALL: 1, EUR: null, USD: null },
+      asOf: null,
+      unavailable: true,
+    };
+  }
 }
 
 async function requireAuthUser(req) {
@@ -1045,11 +1100,11 @@ async function ensureIncome(userId, monthKey, amount = null) {
   let net = amount;
   let prepaid = false;
   if (net == null) {
-    const previous = await pool.query(
+  const previous = await pool.query(
       "select amount, next_amount, early_wage from income where user_id = $1 and month < $2 order by month desc limit 1",
       [userId, bounds.start],
-    );
-    if (!previous.rowCount) return;
+  );
+  if (!previous.rowCount) return;
     const prev = previous.rows[0];
     // Scheduled next-month income wins over the previous month's current amount.
     net = prev.next_amount != null ? prev.next_amount : prev.amount;
@@ -1180,20 +1235,6 @@ async function loadMonth(userId, month) {
     .sort((a, b) => b.count - a.count)[0];
   const fuel = byCategory.find((category) => category.slug === "fuel");
 
-  const insights = [];
-  if (largest)
-    insights.push(
-      `${lek(largest.amount)} on “${largest.description}” is the biggest line.`,
-    );
-  if (busiest) {
-    const noun = busiest.count === 1 ? "line" : "lines";
-    insights.push(`${busiest.name} is on ${busiest.count} ${noun}.`);
-  }
-  if (fuel?.total)
-    insights.push(
-      `Fuel for the car and motorcycle comes to ${lek(fuel.total)}.`,
-    );
-
   const viewed = summaries.find((item) => item.month === bounds.key);
   const carried = viewed?.carried ?? 0;
   const monthList = summaries.map((item) => ({
@@ -1204,8 +1245,27 @@ async function loadMonth(userId, month) {
   const wageInPool = prepaid ? 0 : income;
   const remaining = wageInPool + site + carried + earlyWage - spent;
 
+  const rates = await ratesPayload();
+  const money = (amount) => formatMoney(amount, user.currency, rates);
+
+  const insights = [];
+  if (largest)
+    insights.push(
+      `${money(largest.amount)} on “${largest.description}” is the biggest line.`,
+    );
+  if (busiest) {
+    const noun = busiest.count === 1 ? "line" : "lines";
+    insights.push(`${busiest.name} is on ${busiest.count} ${noun}.`);
+  }
+  if (fuel?.total)
+    insights.push(
+      `Fuel for the car and motorcycle comes to ${money(fuel.total)}.`,
+    );
+
   return {
     user,
+    currency: user.currency,
+    rates,
     month: bounds.key,
     months: summaries.map((item) => item.month).sort(),
     monthList,
@@ -1254,11 +1314,52 @@ app.get("/api/session", async (req, res, next) => {
   try {
     const authUser = await requireAuthUser(req);
     const user = await getUserByAuthId(authUser.id);
+    const rates = await ratesPayload();
     res.set("Cache-Control", "private, no-store");
     res.json({
       auth: mapAuthUser(authUser),
       user,
+      currency: user?.currency || "EUR",
+      rates,
       needsSetup: !user,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/rates", async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "private, no-store");
+    res.json(await ratesPayload());
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/me/currency", async (req, res, next) => {
+  try {
+    const user = await resolveUserId(req);
+    const currency = String(req.body?.currency || "").trim().toUpperCase();
+    if (!isCurrency(currency)) {
+      return res
+        .status(400)
+        .json({ error: "Pick EUR, USD, or ALL." });
+    }
+    const { rows } = await pool.query(
+      `update users set currency = $1
+       where id = $2
+       returning id, name, auth_id, currency`,
+      [currency, user.id],
+    );
+    const updated = mapUser(rows[0]);
+    const month = String(req.body?.month || "").trim();
+    res.set("Cache-Control", "private, no-store");
+    res.json({
+      user: updated,
+      currency: updated.currency,
+      rates: await ratesPayload(),
+      ledger: await loadMonth(updated.id, month || undefined),
     });
   } catch (error) {
     next(error);
@@ -1321,18 +1422,31 @@ app.post("/api/users", async (req, res, next) => {
     )
       .trim()
       .replace(/\s+/g, " ");
-    const net = Number(
-      String(req.body?.net ?? "")
-        .trim()
-        .replace(/\s/g, ""),
-    );
+    const currency = normalizeCurrency(req.body?.currency, "EUR");
+    let rates;
+    try {
+      rates = await getRates();
+    } catch {
+      if (currency !== "ALL") {
+        return res.status(503).json({
+          error: "Exchange rates are unavailable. Try again or pick ALL.",
+        });
+      }
+      rates = { base: "ALL", rates: { ALL: 1, EUR: null, USD: null }, asOf: null };
+    }
+    const net = parseUserAmount(req.body?.net, currency, rates, {
+      allowZero: true,
+    });
     if (!name || name.length > 40) {
       return res.status(400).json({ error: "Enter a name." });
     }
-    if (!Number.isInteger(net) || net < 0 || net > 100_000_000) {
-      return res
-        .status(400)
-        .json({ error: "Enter the net as a whole number." });
+    if (net == null || net < 0) {
+      return res.status(400).json({
+        error:
+          currency === "ALL"
+            ? "Enter the net as a whole number."
+            : "Enter the net amount in your currency.",
+      });
     }
     const taken = await pool.query(
       "select 1 from users where lower(name) = lower($1)",
@@ -1345,8 +1459,8 @@ app.post("/api/users", async (req, res, next) => {
     let rows;
     try {
       ({ rows } = await pool.query(
-        "insert into users (name, auth_id) values ($1, $2) returning id, name, auth_id",
-        [name, authUser.id],
+        "insert into users (name, auth_id, currency) values ($1, $2, $3) returning id, name, auth_id, currency",
+        [name, authUser.id, currency],
       ));
     } catch (error) {
       if (error.code === "23505") {
@@ -1361,6 +1475,8 @@ app.post("/api/users", async (req, res, next) => {
     res.status(201).json({
       user,
       users: [user],
+      currency: user.currency,
+      rates: await ratesPayload(),
       ledger: await loadMonth(user.id),
     });
   } catch (error) {
@@ -1582,7 +1698,7 @@ app.get("/api/savings", async (req, res, next) => {
 app.post("/api/savings", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
-    const amount = parseAmountInput(req.body?.amount);
+    const { amount } = await parseUserMoney(req.body?.amount, user);
     const direction = req.body?.direction === "out" ? "out" : "in";
     const date = String(req.body?.date || "").trim();
     if (!amount) {
@@ -1602,11 +1718,15 @@ app.post("/api/savings", async (req, res, next) => {
     if (direction !== "out") {
       const accountLeft = await monthAccountLeft(user.id, date.slice(0, 7));
       if (amount > accountLeft) {
+        const leftLabel =
+          accountLeft <= 0
+            ? null
+            : formatMoney(accountLeft, user.currency, await ratesPayload());
         return res.status(400).json({
           error:
             accountLeft <= 0
               ? "Nothing left on the account to move into savings."
-              : `You only have ${lek(accountLeft)} left on the account.`,
+              : `You only have ${leftLabel} left on the account.`,
         });
       }
     }
@@ -1626,7 +1746,7 @@ app.post("/api/savings", async (req, res, next) => {
 app.post("/api/fixed-templates", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
-    const amount = parseAmountInput(req.body?.amount);
+    const { amount } = await parseUserMoney(req.body?.amount, user);
     const category = String(req.body?.category || "");
     const dayOfMonth = Number(req.body?.dayOfMonth);
     let description = String(req.body?.description || "")
@@ -1698,11 +1818,11 @@ app.patch("/api/fixed-templates/:id", async (req, res, next) => {
     };
 
     if (req.body?.amount != null) {
-      const amount = parseAmountInput(req.body.amount);
+      const { amount } = await parseUserMoney(req.body.amount, user);
       if (!amount)
         return res
           .status(400)
-          .json({ error: "Enter the amount as a whole number." });
+          .json({ error: "Enter a valid amount." });
       set("amount", amount);
     }
     if (req.body?.description != null) {
@@ -1842,12 +1962,17 @@ app.put("/api/income", async (req, res, next) => {
         .json({ error: "Enter the net as a whole number." });
     }
 
-    const amount = Number(String(req.body.amount).trim().replace(/\s/g, ""));
+    const { amount } = await parseUserMoney(req.body.amount, user, {
+      allowZero: true,
+    });
 
-    if (!Number.isInteger(amount) || amount < 0 || amount > 100_000_000) {
-      return res
-        .status(400)
-        .json({ error: "Enter the net as a whole number." });
+    if (amount == null || amount < 0) {
+      return res.status(400).json({
+        error:
+          user.currency === "ALL"
+            ? "Enter the net as a whole number."
+            : "Enter the net amount in your currency.",
+      });
     }
 
     const existing = await pool.query(
@@ -1866,8 +1991,8 @@ app.put("/api/income", async (req, res, next) => {
         return res.status(400).json({
           error: "Schedule next-month income from the open month.",
         });
-      }
-      await pool.query(
+    }
+    await pool.query(
         `insert into income (user_id, month, amount, site_amount, prepaid, early_wage, next_amount)
          values ($1, $2, $3, $4, $5, $6, $7)
          on conflict (user_id, month) do update
@@ -1905,6 +2030,7 @@ app.put("/api/site-money", async (req, res, next) => {
       user.id,
       req.body?.month,
       req.body?.entries,
+      user.currency,
     );
     if (result.error) {
       return res.status(400).json({ error: result.error });
@@ -1956,8 +2082,21 @@ app.post("/api/splits/:id/ack", async (req, res, next) => {
 app.post("/api/splits", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
+    let rates;
+    try {
+      rates = await getRates();
+    } catch {
+      if (user.currency !== "ALL") {
+        return res
+          .status(503)
+          .json({ error: "Exchange rates are unavailable right now." });
+      }
+      rates = { base: "ALL", rates: { ALL: 1 } };
+    }
     const amountTotal = parseAmountInput(
       req.body?.amountTotal ?? req.body?.amount,
+      user.currency,
+      rates,
     );
     const description = String(req.body?.description || "")
       .trim()
@@ -1992,11 +2131,15 @@ app.post("/api/splits", async (req, res, next) => {
     const shares = [];
     const seen = new Set();
     for (const raw of shareInputs) {
-      const amount = parseAmountInput(raw?.amount ?? raw?.amountFriend);
+      const amount = parseAmountInput(
+        raw?.amount ?? raw?.amountFriend,
+        user.currency,
+        rates,
+      );
       if (!amount) {
         return res
           .status(400)
-          .json({ error: "Enter each friend’s share as a whole number." });
+          .json({ error: "Enter each friend’s share as a positive amount." });
       }
       let friend = null;
       const friendId = Number(raw?.toUserId ?? raw?.friendId);
@@ -2005,7 +2148,7 @@ app.post("/api/splits", async (req, res, next) => {
         friend = await getUser(friendId);
       } else if (friendName) {
         const found = await pool.query(
-          "select id, name, auth_id from users where lower(name) = lower($1)",
+          "select id, name, auth_id, currency from users where lower(name) = lower($1)",
           [friendName],
         );
         friend = found.rows[0] ? mapUser(found.rows[0]) : null;
@@ -2028,8 +2171,20 @@ app.post("/api/splits", async (req, res, next) => {
       return res.status(400).json({ error: "Add at least one friend." });
     }
 
-    const friendsTotal = shares.reduce((sum, item) => sum + item.amount, 0);
+    let friendsTotal = shares.reduce((sum, item) => sum + item.amount, 0);
+    // EUR/USD → ALL rounding can push equal shares 1–N lek over the bill total.
     if (friendsTotal > amountTotal) {
+      let drift = friendsTotal - amountTotal;
+      if (drift <= shares.length) {
+        for (let i = shares.length - 1; i >= 0 && drift > 0; i -= 1) {
+          const take = Math.min(drift, Math.max(0, shares[i].amount - 1));
+          shares[i].amount -= take;
+          drift -= take;
+        }
+        friendsTotal = shares.reduce((sum, item) => sum + item.amount, 0);
+      }
+    }
+    if (friendsTotal > amountTotal || shares.some((item) => item.amount <= 0)) {
       return res.status(400).json({
         error: "The shares together can’t be bigger than the bill.",
       });
@@ -2348,11 +2503,15 @@ app.post("/api/income/early-wage", async (req, res, next) => {
 
     let amount = current.rows[0].amount;
     if (req.body?.amount != null) {
-      amount = Number(String(req.body.amount).trim().replace(/\s/g, ""));
-      if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) {
-        return res
-          .status(400)
-          .json({ error: "Enter the wage as a whole number." });
+      const parsed = await parseUserMoney(req.body.amount, user);
+      amount = parsed.amount;
+      if (!amount) {
+        return res.status(400).json({
+          error:
+            user.currency === "ALL"
+              ? "Enter the wage as a whole number."
+              : "Enter the wage in your currency.",
+        });
       }
     }
     if (!amount || amount <= 0) {
@@ -2401,6 +2560,18 @@ app.get("/api/transactions/search", async (req, res, next) => {
     }
     const pattern = q ? `%${q.replace(/[%_\\]/g, "\\$&")}%` : "";
     const digits = q.replace(/\D/g, "");
+    let amountMatch = null;
+    if (q) {
+      try {
+        const rates = await getRates();
+        amountMatch = parseUserAmount(q, user.currency, rates);
+        if (amountMatch == null && user.currency !== "ALL") {
+          amountMatch = parseUserAmount(q, "ALL", rates);
+        }
+      } catch {
+        amountMatch = parseAmountInput(q);
+      }
+    }
     const weekendFilter =
       day === "weekend" ? true : day === "weekday" ? false : null;
     const { rows } = await pool.query(
@@ -2417,6 +2588,7 @@ app.get("/api/transactions/search", async (req, res, next) => {
            or description ilike $2 escape '\\'
            or ($3 <> '' and amount::text like $3)
            or ($3 <> '' and to_char(amount, 'FM999999999') like $3)
+           or ($8::int is not null and amount = $8::int)
          )
        order by spent_on desc, sort_order desc, id desc
        limit 120`,
@@ -2428,9 +2600,14 @@ app.get("/api/transactions/search", async (req, res, next) => {
         bounds?.start || null,
         bounds?.next || null,
         weekendFilter,
+        amountMatch,
       ],
     );
-    res.json({ transactions: rows.map(mapTx) });
+    res.json({
+      transactions: rows.map(mapTx),
+      currency: user.currency,
+      rates: await ratesPayload(),
+    });
   } catch (error) {
     next(error);
   }
@@ -2439,7 +2616,7 @@ app.get("/api/transactions/search", async (req, res, next) => {
 app.post("/api/transactions", async (req, res, next) => {
   try {
     const user = await resolveUserId(req);
-    const amount = parseAmountInput(req.body?.amount);
+    const { amount } = await parseUserMoney(req.body?.amount, user);
     const description = String(req.body?.description || "")
       .trim()
       .replace(/\s+/g, " ");
@@ -2531,11 +2708,11 @@ app.patch("/api/transactions/:id", async (req, res, next) => {
     };
 
     if (req.body?.amount != null) {
-      const amount = parseAmountInput(req.body.amount);
+      const { amount } = await parseUserMoney(req.body.amount, user);
       if (!amount)
         return res
           .status(400)
-          .json({ error: "Enter the amount as a whole number." });
+          .json({ error: "Enter a valid amount." });
       set("amount", amount);
     }
     if (req.body?.description != null) {
@@ -2567,7 +2744,7 @@ app.patch("/api/transactions/:id", async (req, res, next) => {
         const spentOn = String(req.body?.spentOn || row.spent_on);
         const amount =
           req.body?.amount != null
-            ? parseAmountInput(req.body.amount)
+            ? (await parseUserMoney(req.body.amount, user)).amount
             : row.amount;
         const description =
           req.body?.description != null

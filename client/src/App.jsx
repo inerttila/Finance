@@ -16,6 +16,7 @@ import {
   openNextMonth,
   renameCategory,
   claimEarlyWage,
+  saveCurrency,
   saveIncome,
   saveSiteMoney,
   searchTransactions,
@@ -23,18 +24,28 @@ import {
   updateTransaction,
 } from "./api.js";
 import {
+  CURRENCIES,
   countLines,
+  currencySuffix,
   daysInMonth,
   defaultDateInMonth,
   formatDay,
   formatMonth,
+  formatRateHint,
+  formatUserAmount,
+  fromAll,
+  getDisplayCurrency,
   shiftMonth,
   formatRunway,
   isWeekend,
   lek,
+  moneyInputValue,
   monthDayBounds,
   monthPace,
   parseMoney,
+  parseMoneyAllowZero,
+  setMoneyDisplay,
+  toAll,
   todayIso,
 } from "./format.js";
 import {
@@ -241,15 +252,35 @@ function draftDeleteSiteEntry(entries, entryId) {
 }
 
 function parseSiteAmount(value) {
-  const text = String(value ?? "")
-    .trim()
-    .replace(/\s/g, "");
-  if (!/^\d+$/.test(text)) return null;
-  const amount = Number(text);
-  if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_SITE_MONEY) {
-    return null;
-  }
+  const amount = parseMoney(value);
+  if (amount == null || amount <= 0) return null;
+  const asAll = toAll(amount);
+  if (asAll == null || asAll > MAX_SITE_MONEY) return null;
   return amount;
+}
+
+/** Convert stored ALL site entries into user-currency amounts for the replace API. */
+function siteEntriesForApi(entries, patchId = null, patch = null) {
+  const currency = getDisplayCurrency();
+  return (entries || []).map((entry) => {
+    if (patchId != null && entry.id === patchId && patch) {
+      return {
+        title: patch.title,
+        amount: patch.amount,
+        date: patch.date,
+      };
+    }
+    const display = fromAll(entry.amount);
+    if (display == null && currency !== "ALL") {
+      // Don't send raw ALL as if it were EUR/USD — that would inflate on save.
+      return null;
+    }
+    return {
+      title: entry.title,
+      amount: display ?? entry.amount,
+      date: entry.date,
+    };
+  }).filter(Boolean);
 }
 
 function normalizeSavingsEntry(entry) {
@@ -565,6 +596,7 @@ export default function App() {
     getSession()
       .then((payload) => {
         if (cancelled) return;
+        applyMoneyMeta(payload);
         const ledgerUser = payload.user || null;
         setUsers(ledgerUser ? [ledgerUser] : []);
         if (ledgerUser) {
@@ -580,6 +612,7 @@ export default function App() {
         } else {
           setStoredUserId(null);
           setUserId(null);
+          setMoneyDisplay(payload.currency || "EUR", payload.rates);
           setScreen("start");
         }
       })
@@ -619,6 +652,7 @@ export default function App() {
     getBootstrap(month)
       .then((payload) => {
         if (cancelled) return;
+        applyMoneyMeta(payload);
         setData(payload);
         setError("");
         // Only resolve the initial empty month. Never override a user-selected month
@@ -646,13 +680,23 @@ export default function App() {
     };
   }, [screen, userId, month, loadId]);
 
+  function applyMoneyMeta(payload) {
+    if (!payload) return;
+    const currency = payload.currency || payload.user?.currency;
+    if (currency || payload.rates) {
+      setMoneyDisplay(currency, payload.rates);
+    }
+  }
+
   function applyPayload(payload) {
+    applyMoneyMeta(payload);
     setData(payload);
     if (payload.month !== month) setMonth(payload.month);
   }
 
-  async function onCreateUser(name, net, categories) {
-    const payload = await createUser(name, net, categories);
+  async function onCreateUser(name, net, categories, currency = "EUR") {
+    const payload = await createUser(name, net, categories, currency);
+    applyMoneyMeta(payload);
     setUsers(payload.users);
     setStoredUserId(payload.user.id);
     setUserId(payload.user.id);
@@ -1599,6 +1643,8 @@ export default function App() {
             canClaimEarlyWage={Boolean(data.canClaimEarlyWage)}
             closed={Boolean(data.closed)}
             remaining={effectiveRemaining}
+            currency={data.currency || data.user?.currency || "ALL"}
+            rates={data.rates}
             heroPrefs={heroPrefs}
             pulsePrefs={pulsePrefs}
             savingsEntries={savingsEntries}
@@ -1612,6 +1658,14 @@ export default function App() {
             onPulsePref={updatePulsePref}
             onSaved={(payload) => {
               applyPayload(payload);
+              if (payload?.user) {
+                setUsers((list) => {
+                  if (!list?.length) return [payload.user];
+                  return list.map((item) =>
+                    item.id === payload.user.id ? payload.user : item,
+                  );
+                });
+              }
               setError("");
             }}
             onDeleted={async () => {
@@ -1808,8 +1862,13 @@ function matchesSearchNeedle(haystack, needle, amount) {
   if (text.includes(needle)) return true;
   const digits = needle.replace(/\D/g, "");
   if (!digits) return false;
-  const amountText = String(Number(amount) || 0);
-  return amountText.includes(digits);
+  const amountAll = Number(amount) || 0;
+  const amountText = String(amountAll);
+  if (amountText.includes(digits)) return true;
+  const display = fromAll(amountAll);
+  if (display == null) return false;
+  const displayDigits = String(display).replace(/\D/g, "");
+  return displayDigits.includes(digits);
 }
 
 function SearchPanel({
@@ -2541,6 +2600,7 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
   const [dir, setDir] = useState(1);
   const [name, setName] = useState(defaultName);
   const [net, setNet] = useState("");
+  const [currency, setCurrency] = useState("EUR");
   const [categories, setCategories] = useState([]);
   const [editingSlug, setEditingSlug] = useState("");
   const [adding, setAdding] = useState("");
@@ -2580,9 +2640,13 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
 
   function onNetNext(event) {
     event.preventDefault();
-    const amount = Number(String(net).replace(/\s/g, ""));
-    if (!Number.isInteger(amount) || amount < 0) {
-      setLocalError("Enter the income as a whole number.");
+    const amount = parseMoneyAllowZero(net, currency);
+    if (amount == null || amount < 0) {
+      setLocalError(
+        currency === "ALL"
+          ? "Enter the income as a whole number."
+          : "Enter the income amount (up to 2 decimals).",
+      );
       return;
     }
     go(2);
@@ -2645,10 +2709,18 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
   async function onStart(event) {
     event.preventDefault();
     const cleanName = name.trim().replace(/\s+/g, " ");
-    const amount = Number(String(net).replace(/\s/g, ""));
+    const amount = parseMoneyAllowZero(net, currency);
     const cleaned = categories
       .map((item) => ({ ...item, name: item.name.trim().replace(/\s+/g, " ") }))
       .filter((item) => item.name);
+    if (amount == null || amount < 0) {
+      setLocalError(
+        currency === "ALL"
+          ? "Enter the income as a whole number."
+          : "Enter the income amount (up to 2 decimals).",
+      );
+      return;
+    }
     if (!cleaned.length) {
       setLocalError("Keep at least one category.");
       return;
@@ -2656,7 +2728,7 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
     setSaving(true);
     setLocalError("");
     try {
-      await onCreated(cleanName, amount, cleaned);
+      await onCreated(cleanName, amount, cleaned, currency);
     } catch (err) {
       setLocalError(err.message);
     } finally {
@@ -2667,7 +2739,7 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
   const titles = ["Your name", "Your income", "Your categories"];
   const hints = [
     "This is how you’ll show up on your ledger.",
-    "How much income do you start this month with?",
+    "How much income do you start this month with? Pick a currency — amounts convert with today’s reference rate.",
     "These start as the defaults. Rename, remove, or add your own.",
   ];
 
@@ -2734,16 +2806,35 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
 
           {step === 1 && (
             <form className="start-form" onSubmit={onNetNext}>
-              <label>
-                Income amount
-                <input
-                  value={net}
-                  autoFocus
-                  inputMode="numeric"
-                  placeholder="Your income"
-                  onChange={(event) => setNet(event.target.value)}
-                />
-              </label>
+              <div className="currency-income-row">
+                <label className="currency-pick">
+                  Currency
+                  <select
+                    value={currency}
+                    onChange={(event) => setCurrency(event.target.value)}
+                    aria-label="Display currency"
+                  >
+                    {CURRENCIES.map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="currency-amount">
+                  Income amount
+                  <input
+                    value={net}
+                    autoFocus
+                    inputMode="decimal"
+                    placeholder={currency === "ALL" ? "120000" : "1340.00"}
+                    onChange={(event) => setNet(event.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="hint">
+                Values convert with today’s Frankfurter reference rate.
+              </p>
               {localError && (
                 <p className="banner" role="alert">
                   {localError}
@@ -3093,25 +3184,41 @@ function MonthPulse({
   );
 }
 
-function compactLek(amount) {
-  const value = Math.round(Number(amount) || 0);
-  const sign = value < 0 ? "-" : "";
-  const abs = Math.abs(value);
+function compactLek(amountAll) {
+  const currency = getDisplayCurrency();
+  const suffix = currencySuffix(currency);
+  const converted = fromAll(amountAll);
+  if (converted == null) return lek(amountAll);
+
+  const sign = converted < 0 ? "-" : "";
+  const abs = Math.abs(converted);
+  // EUR/USD labels are longer (“1 502.69 €”) — compact earlier so the axis fits.
+  const kThreshold = currency === "ALL" ? 10_000 : 1_000;
+
   if (abs >= 1_000_000) {
     const millions = abs / 1_000_000;
     const text =
-      millions >= 10 ? Math.round(millions).toString() : millions.toFixed(1).replace(/\.0$/, "");
-    return `${sign}${text}M L`;
+      millions >= 10
+        ? Math.round(millions).toString()
+        : millions.toFixed(1).replace(/\.0$/, "");
+    return `${sign}${text}M ${suffix}`;
   }
-  if (abs >= 10_000) {
+  if (abs >= kThreshold) {
     const thousands = abs / 1000;
     const text =
       thousands >= 100
         ? Math.round(thousands).toString()
         : thousands.toFixed(1).replace(/\.0$/, "");
-    return `${sign}${text}k L`;
+    return `${sign}${text}k ${suffix}`;
   }
-  return lek(value);
+  if (currency === "ALL") return lek(amountAll);
+  const rounded = Math.round(abs * 100) / 100;
+  const fixed = rounded.toFixed(rounded >= 100 || Number.isInteger(rounded) ? 0 : 2);
+  const [whole, frac] = fixed.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return frac != null
+    ? `${sign}${grouped}.${frac} ${suffix}`
+    : `${sign}${grouped} ${suffix}`;
 }
 
 function BalanceChart({ points, income, length, month }) {
@@ -3126,7 +3233,7 @@ function BalanceChart({ points, income, length, month }) {
 
   const width = 640;
   const height = 220;
-  const pad = { l: 52, r: 14, t: 28, b: 28 };
+  const pad = { l: 72, r: 14, t: 28, b: 28 };
   const values = points.map((point) => point.left);
   const dataMax = Math.max(...values, 1);
   const dataMin = Math.min(0, ...values);
@@ -3408,21 +3515,28 @@ function SiteMoneyForm({
     event.preventDefault();
     const parsed = parseSiteAmount(siteValue);
     if (parsed == null) {
-      onError(
-        `Enter a money-in amount from 1 to ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
-      );
+      onError("Enter a valid money-in amount.");
       return;
     }
     const cleanTitle = title.trim() || DEFAULT_SITE_TITLE;
-    const entries = draftAddSiteEntry(
-      monthEntries,
-      month,
-      cleanTitle,
-      parsed,
-      spentOn,
+    const existing = siteEntriesForApi(monthEntries);
+    if (existing.length !== monthEntries.length) {
+      onError("Exchange rates are unavailable. Try again in a moment.");
+      return;
+    }
+    const entries = [
+      ...existing,
+      {
+        title: cleanTitle,
+        amount: parsed,
+        date: spentOn,
+      },
+    ];
+    const totalAll = entries.reduce(
+      (sum, entry) => sum + (toAll(entry.amount) || 0),
+      0,
     );
-    const total = siteEntriesTotal(entries);
-    if (total > MAX_SITE_MONEY) {
+    if (totalAll > MAX_SITE_MONEY) {
       onError(
         `Money in can’t total more than ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
       );
@@ -3454,8 +3568,8 @@ function SiteMoneyForm({
         <span>Amount</span>
         <input
           value={siteValue}
-          inputMode="numeric"
-          placeholder="5000"
+          inputMode="decimal"
+          placeholder={moneyInputValue(5000) || "5000"}
           onChange={(event) => setSiteValue(event.target.value)}
         />
       </label>
@@ -3726,7 +3840,7 @@ function MoneyInRow({
   const bounds = monthDayBounds(month);
   const [draft, setDraft] = useState({
     title: entry.title,
-    amount: String(entry.amount),
+    amount: moneyInputValue(entry.amount),
     date: entry.date,
   });
   const [saving, setSaving] = useState(false);
@@ -3736,7 +3850,7 @@ function MoneyInRow({
   useEffect(() => {
     setDraft({
       title: entry.title,
-      amount: String(entry.amount),
+      amount: moneyInputValue(entry.amount),
       date: entry.date,
     });
   }, [entry.title, entry.amount, entry.date]);
@@ -3745,19 +3859,24 @@ function MoneyInRow({
     event.preventDefault();
     const amount = parseSiteAmount(draft.amount);
     if (amount == null) {
-      onError(
-        `Enter a money-in amount from 1 to ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
-      );
+      onError("Enter a valid money-in amount.");
       return;
     }
     const cleanTitle = draft.title.trim() || DEFAULT_SITE_TITLE;
-    const entries = draftUpdateSiteEntry(monthEntries, month, entry.id, {
+    const entries = siteEntriesForApi(monthEntries, entry.id, {
       title: cleanTitle,
       amount,
       date: draft.date,
     });
-    const total = siteEntriesTotal(entries);
-    if (total > MAX_SITE_MONEY) {
+    if (entries.length !== monthEntries.length) {
+      onError("Exchange rates are unavailable. Try again in a moment.");
+      return;
+    }
+    const totalAll = entries.reduce(
+      (sum, item) => sum + (toAll(item.amount) || 0),
+      0,
+    );
+    if (totalAll > MAX_SITE_MONEY) {
       onError(
         `Money in can’t total more than ${MAX_SITE_MONEY.toLocaleString("en-US").replace(/,/g, " ")}.`,
       );
@@ -3777,8 +3896,14 @@ function MoneyInRow({
   async function confirmDeleteEntry() {
     setDeleting(true);
     try {
-      const entries = draftDeleteSiteEntry(monthEntries, entry.id);
-      onSaved(await saveSiteMoney(month, entries));
+      const remaining = monthEntries.filter((item) => item.id !== entry.id);
+      const payload = siteEntriesForApi(remaining);
+      if (payload.length !== remaining.length) {
+        onError("Exchange rates are unavailable. Try again in a moment.");
+        setDeleting(false);
+        return;
+      }
+      onSaved(await saveSiteMoney(month, payload));
       onError("");
       setConfirmDelete(false);
     } catch (err) {
@@ -3824,7 +3949,7 @@ function MoneyInRow({
             Amount
             <input
               value={draft.amount}
-              inputMode="numeric"
+              inputMode="decimal"
               onChange={(event) =>
                 setDraft({ ...draft, amount: event.target.value })
               }
@@ -3885,7 +4010,7 @@ function TransactionRow({
   const color =
     categories.find((item) => item.slug === tx.category)?.color || "#8a8175";
   const [draft, setDraft] = useState({
-    amount: String(tx.amount),
+    amount: moneyInputValue(tx.amount),
     description: tx.description,
     spentOn: tx.spentOn,
   });
@@ -3893,7 +4018,7 @@ function TransactionRow({
 
   useEffect(() => {
     setDraft({
-      amount: String(tx.amount),
+      amount: moneyInputValue(tx.amount),
       description: tx.description,
       spentOn: tx.spentOn,
     });
@@ -3983,7 +4108,7 @@ function TransactionRow({
             Amount
             <input
               value={draft.amount}
-              inputMode="numeric"
+              inputMode="decimal"
               onChange={(event) =>
                 setDraft({ ...draft, amount: event.target.value })
               }
@@ -4121,6 +4246,8 @@ function ConfigPanel({
   canClaimEarlyWage = false,
   closed = false,
   remaining = 0,
+  currency = "ALL",
+  rates = null,
   heroPrefs,
   pulsePrefs = DEFAULT_PULSE_PREFS,
   savingsEntries = [],
@@ -4145,8 +4272,12 @@ function ConfigPanel({
   const [savingSlug, setSavingSlug] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [currencyDraft, setCurrencyDraft] = useState(currency);
+  const [currencySaving, setCurrencySaving] = useState(false);
   const [incomeOpen, setIncomeOpen] = useState(false);
-  const [incomeValue, setIncomeValue] = useState(String(income ?? 0));
+  const [incomeValue, setIncomeValue] = useState(() =>
+    moneyInputValue(income ?? 0, currency, rates),
+  );
   const [incomeSaving, setIncomeSaving] = useState(false);
   const [confirmIncome, setConfirmIncome] = useState(false);
   const [pendingIncome, setPendingIncome] = useState(null);
@@ -4188,8 +4319,12 @@ function ConfigPanel({
     : savingsHistory.slice(0, savingsHistoryLimit);
 
   useEffect(() => {
-    setIncomeValue(String(income ?? 0));
-  }, [income]);
+    setIncomeValue(moneyInputValue(income ?? 0, currency, rates));
+  }, [income, currency, rates]);
+
+  useEffect(() => {
+    setCurrencyDraft(currency);
+  }, [currency]);
 
   useEffect(() => {
     setSavingsDate(defaultDateInMonth(month));
@@ -4216,17 +4351,23 @@ function ConfigPanel({
 
   async function onSavingsSubmit(event) {
     event.preventDefault();
-    const amount = Number(String(savingsAmount).replace(/\s/g, ""));
+    const amount = parseMoney(savingsAmount, currency);
     const direction = savingsSource === "savings" ? "out" : "in";
-    if (!Number.isInteger(amount) || amount <= 0) {
+    if (!amount) {
       onError("Enter a savings amount greater than zero.");
       return;
     }
-    if (direction === "out" && amount > savingsTotal) {
+    // Client-side checks use stored ALL totals; convert entered amount for compare.
+    const amountAll = toAll(amount, currency, rates);
+    if (amountAll == null) {
+      onError("Exchange rates are unavailable right now.");
+      return;
+    }
+    if (direction === "out" && amountAll > savingsTotal) {
       onError("Not enough in savings.");
       return;
     }
-    if (direction !== "out" && amount > accountLeft) {
+    if (direction !== "out" && amountAll > accountLeft) {
       onError(
         accountLeft <= 0
           ? "Nothing left on the account to move into savings."
@@ -4350,9 +4491,13 @@ function ConfigPanel({
 
   async function onFixedSubmit(event) {
     event.preventDefault();
-    const amount = Number(String(fixedAmount).replace(/\s/g, ""));
-    if (!Number.isInteger(amount) || amount <= 0) {
-      onError("Enter the fixed amount as a whole number.");
+    const amount = parseMoney(fixedAmount, currency);
+    if (!amount) {
+      onError(
+        currency === "ALL"
+          ? "Enter the fixed amount as a whole number."
+          : "Enter a valid fixed amount.",
+      );
       return;
     }
     setFixedSaving(true);
@@ -4390,9 +4535,13 @@ function ConfigPanel({
 
   async function onIncomeSubmit(event) {
     event.preventDefault();
-    const amount = Number(String(incomeValue).replace(/\s/g, ""));
-    if (!Number.isInteger(amount) || amount < 0) {
-      onError("Enter the income as a whole number.");
+    const amount = parseMoneyAllowZero(incomeValue, currency);
+    if (amount == null || amount < 0) {
+      onError(
+        currency === "ALL"
+          ? "Enter the income as a whole number."
+          : "Enter the income amount in your currency.",
+      );
       return;
     }
     if (!closed) {
@@ -4420,12 +4569,32 @@ function ConfigPanel({
       setConfirmIncome(false);
       setPendingIncome(null);
       setIncomeOpen(false);
-      setIncomeValue(String(income ?? 0));
+      setIncomeValue(moneyInputValue(income ?? 0, currency, rates));
       onError("");
     } catch (err) {
       onError(err.message);
     } finally {
       setIncomeSaving(false);
+    }
+  }
+
+  async function onCurrencySave(event) {
+    event.preventDefault();
+    if (currencyDraft === currency) return;
+    setCurrencySaving(true);
+    try {
+      const payload = await saveCurrency(currencyDraft, month);
+      onSaved({
+        ...(payload.ledger || {}),
+        user: payload.user || payload.ledger?.user,
+        currency: payload.currency || payload.ledger?.currency,
+        rates: payload.rates || payload.ledger?.rates,
+      });
+      onError("");
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setCurrencySaving(false);
     }
   }
 
@@ -4462,7 +4631,7 @@ function ConfigPanel({
               Income amount
               <input
                 value={incomeValue}
-                inputMode="numeric"
+                inputMode="decimal"
                 autoFocus
                 onChange={(event) => setIncomeValue(event.target.value)}
               />
@@ -4482,7 +4651,7 @@ function ConfigPanel({
               disabled={incomeSaving}
               onClick={() => {
                 setIncomeOpen(false);
-                setIncomeValue(String(income ?? 0));
+                setIncomeValue(moneyInputValue(income ?? 0, currency, rates));
               }}
             >
               Cancel
@@ -4547,8 +4716,8 @@ function ConfigPanel({
               Amount
               <input
                 value={savingsAmount}
-                inputMode="numeric"
-                placeholder="5000"
+                inputMode="decimal"
+                placeholder={moneyInputValue(5000) || "5000"}
                 autoFocus
                 onChange={(event) => setSavingsAmount(event.target.value)}
               />
@@ -4671,8 +4840,8 @@ function ConfigPanel({
               Amount
               <input
                 value={fixedAmount}
-                inputMode="numeric"
-                placeholder="25000"
+                inputMode="decimal"
+                placeholder={moneyInputValue(25000) || "25000"}
                 autoFocus
                 onChange={(event) => setFixedAmount(event.target.value)}
               />
@@ -4743,7 +4912,7 @@ function ConfigPanel({
                       0,
                     ),
                   )
-                : "0 L"}
+                : lek(0)}
             </strong>
             <button
               type="button"
@@ -4960,35 +5129,72 @@ function ConfigPanel({
         </div>
       </form>
 
-      <section
-        className="config-block config-enter"
-        style={{ animationDelay: "280ms" }}
+      <div
+        className="account-split config-enter"
+        style={{ animationDelay: "260ms" }}
       >
-        <h2>Account</h2>
-        <p className="hint">Manage this login, or sign out on this device.</p>
-        <div className="config-account-actions">
-          <button
-            className="btn"
-            type="button"
-            disabled={accountBusy || !onAccountSettings}
-            onClick={onAccountSettings}
-          >
-            <BusyLabel busy={accountBusy && accountAction === "settings"}>
-              Account settings
-            </BusyLabel>
-          </button>
-          <button
-            className="btn"
-            type="button"
-            disabled={accountBusy || !onSignOut}
-            onClick={onSignOut}
-          >
-            <BusyLabel busy={accountBusy && accountAction === "signOut"}>
-              Sign out
-            </BusyLabel>
-          </button>
-        </div>
-      </section>
+        <section className="config-block account-split-card">
+          <h2>Currency</h2>
+          <p className="hint">
+            Display and enter amounts in this currency. Totals stay stored in
+            lek.
+          </p>
+          <form className="currency-form" onSubmit={onCurrencySave}>
+            <label>
+              Show amounts in
+              <select
+                value={currencyDraft}
+                onChange={(event) => setCurrencyDraft(event.target.value)}
+                aria-label="Currency"
+              >
+                {CURRENCIES.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="btn primary"
+              type="submit"
+              disabled={currencySaving || currencyDraft === currency}
+            >
+              <BusyLabel busy={currencySaving}>Save currency</BusyLabel>
+            </button>
+          </form>
+          <p className="hint currency-rate-hint">
+            {formatRateHint(currencyDraft, rates)}
+            {rates?.asOf ? ` · as of ${rates.asOf}` : ""}
+          </p>
+        </section>
+
+        <section className="config-block account-split-card">
+          <h2>Account</h2>
+          <p className="hint">Manage this login, or sign out on this device.</p>
+          <div className="config-account-actions">
+            <button
+              className="btn"
+              type="button"
+              disabled={accountBusy || !onAccountSettings}
+              onClick={onAccountSettings}
+            >
+              <BusyLabel busy={accountBusy && accountAction === "settings"}>
+                Account settings
+              </BusyLabel>
+            </button>
+            <button
+              className="btn"
+              type="button"
+              disabled={accountBusy || !onSignOut}
+              onClick={onSignOut}
+            >
+              <BusyLabel busy={accountBusy && accountAction === "signOut"}>
+                Sign out
+              </BusyLabel>
+            </button>
+          </div>
+        </section>
+      </div>
 
       <div
         className="settings-danger config-enter"
@@ -5015,7 +5221,7 @@ function ConfigPanel({
       {confirmIncome && pendingIncome != null && (
         <ConfirmModal
           title="Use this income next month?"
-          message={`Keep this month at ${lek(income || 0)}. Start ${formatMonth(shiftMonth(month, 1))} with ${lek(pendingIncome)}?`}
+          message={`Keep this month at ${lek(income || 0)}. Start ${formatMonth(shiftMonth(month, 1))} with ${formatUserAmount(pendingIncome, currency)}?`}
           confirmLabel="Yes"
           cancelLabel="No"
           confirmClassName="btn primary"

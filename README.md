@@ -19,3 +19,8 @@ A private monthly spending ledger. Track what you spend, what’s left, and how 
 - Pending until they accept; reject re-splits among who’s left
 - Expenses show who it’s shared with and the original bill total
 - Same Share flow when confirming a fiscal QR scan
+- Multi-currency display and entry: **EUR**, **USD**, or **ALL** (lek)
+  - Pick a currency when creating an account (default EUR) or change it anytime in Config
+  - Amounts are entered and shown in your currency
+  - Live reference rates from Frankfurter (cached); totals recalculate when you switch currency
+  - Fiscal QR scans are always in lek and convert into your currency when needed

@@ -7,8 +7,13 @@ import {
   searchUsers,
 } from "../api.js";
 import {
+  currencySuffix,
   defaultDateInMonth,
+  formatMoney,
+  formatUserAmount,
+  getDisplayCurrency,
   lek,
+  moneyInputValue,
   monthDayBounds,
   parseMoney,
 } from "../format.js";
@@ -157,14 +162,24 @@ export function ScanInvoiceModal({
     setCamError("");
     try {
       const invoice = await scanInvoice(raw);
+      // Fiscal totals from Tatime are always ALL; convert into the user’s currency.
+      const amountAll = Number(invoice.amountAll ?? invoice.amount) || 0;
+      const userCurrency = getDisplayCurrency();
+      const converted = moneyInputValue(amountAll);
+      const sameCurrency = userCurrency === "ALL";
       setDraft({
         description: invoice.description,
-        amount: String(invoice.amount),
+        amount: converted,
         category: invoice.category || "other",
         spentOn: clampDateToMonth(invoice.spentOn, monthKey),
         seller: invoice.seller,
         invoiceNumber: invoice.invoiceNumber,
         items: invoice.items || [],
+        amountAll,
+        invoiceCurrency: "ALL",
+        documentCurrency: invoice.documentCurrency || invoice.currency || "ALL",
+        converted,
+        sameCurrency,
       });
       setPanel("confirm");
       setSplitAnim("");
@@ -377,52 +392,65 @@ export function ScanInvoiceModal({
 
         {phase === "review" && draft && panel === "confirm" && (
           <form
-            className={"editor add-form add-panel-stack " + (splitAnim || "")}
+            className={
+              "editor add-form add-panel-stack add-confirm-form " +
+              (splitAnim || "")
+            }
             onSubmit={onSubmit}
           >
-            <div className="add-sheet-head">
+            <div className="add-sheet-head add-confirm-head">
               <div className="add-sheet-titles">
                 <h2 id="scan-invoice-title">Confirm expense</h2>
                 {draft.seller ? (
                   <p className="hint add-scan-seller">From {draft.seller}</p>
                 ) : null}
               </div>
-              <div className="add-head-meta">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                disabled={saving}
+                onClick={onClose}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="add-head-meta add-confirm-meta">
+              <button
+                type="button"
+                className="add-date-btn"
+                onClick={openDatePicker}
+                aria-label={`Date ${formatAddDate(draft.spentOn)}. Change date`}
+              >
+                <span className="add-date-ico" aria-hidden="true">
+                  ▤
+                </span>
+                <span>{formatAddDate(draft.spentOn)}</span>
+                <span className="add-date-edit" aria-hidden="true">
+                  ✎
+                </span>
+              </button>
+              <button
+                type="button"
+                className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
+                aria-pressed={fixed}
+                onClick={() => setFixed((value) => !value)}
+              >
+                Fixed
+              </button>
+              {billAmount ? (
                 <button
                   type="button"
-                  className="add-date-btn"
-                  onClick={openDatePicker}
-                  aria-label={`Date ${formatAddDate(draft.spentOn)}. Change date`}
+                  className="add-fixed-pill add-share-pill"
+                  onClick={() => {
+                    setSplitAnim("to-split");
+                    window.setTimeout(() => setPanel("split"), 220);
+                  }}
                 >
-                  <span className="add-date-ico" aria-hidden="true">
-                    ▤
-                  </span>
-                  <span>{formatAddDate(draft.spentOn)}</span>
-                  <span className="add-date-edit" aria-hidden="true">
-                    ✎
-                  </span>
+                  Share
                 </button>
-                <button
-                  type="button"
-                  className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
-                  aria-pressed={fixed}
-                  onClick={() => setFixed((value) => !value)}
-                >
-                  Fixed
-                </button>
-                {billAmount ? (
-                  <button
-                    type="button"
-                    className="add-fixed-pill add-share-pill"
-                    onClick={() => {
-                      setSplitAnim("to-split");
-                      window.setTimeout(() => setPanel("split"), 220);
-                    }}
-                  >
-                    Share
-                  </button>
-                ) : null}
-              </div>
+              ) : null}
               <input
                 ref={dateRef}
                 className="add-date-input"
@@ -436,144 +464,174 @@ export function ScanInvoiceModal({
                   setDraft({ ...draft, spentOn: event.target.value })
                 }
               />
+            </div>
+
+            <div className="add-confirm-grid">
+              <div className="add-confirm-money">
+                <label className="add-amount">
+                  Amount ({currencySuffix()})
+                  <input
+                    value={draft.amount}
+                    inputMode="decimal"
+                    autoFocus
+                    onChange={(event) =>
+                      setDraft({ ...draft, amount: event.target.value })
+                    }
+                  />
+                </label>
+
+                {draft.amountAll != null ? (
+                  <p
+                    className={
+                      draft.sameCurrency
+                        ? "hint scan-fx-note same"
+                        : "hint scan-fx-note converted"
+                    }
+                    role="status"
+                  >
+                    {draft.sameCurrency ? (
+                      <>
+                        Same currency · no conversion ·{" "}
+                        {formatMoney(draft.amountAll, "ALL")}
+                        {draft.documentCurrency &&
+                        draft.documentCurrency !== "ALL"
+                          ? ` · document ${draft.documentCurrency}`
+                          : ""}
+                      </>
+                    ) : (
+                      <>
+                        Converted {formatMoney(draft.amountAll, "ALL")} →{" "}
+                        {formatUserAmount(Number(draft.converted) || 0)}
+                        {draft.documentCurrency &&
+                        draft.documentCurrency !== "ALL"
+                          ? ` · document ${draft.documentCurrency}`
+                          : ""}
+                      </>
+                    )}
+                  </p>
+                ) : null}
+
+                {draft.items?.length > 1 ? (
+                  <ul className="scan-items">
+                    {draft.items.map((item, index) => (
+                      <li key={`${item.name}-${index}`}>
+                        <span>{item.name}</span>
+                        <strong>{lek(item.amount)}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+
+              <div className="add-confirm-details">
+                <div className="add-cats-block">
+                  <div className="add-cats-head">
+                    <span>Category</span>
+                  </div>
+                  <div className="add-cats" role="group" aria-label="Category">
+                    {visibleCategories.map((item) => {
+                      const on = draft.category === item.slug;
+                      return (
+                        <button
+                          key={item.slug}
+                          type="button"
+                          className={on ? "add-cat on" : "add-cat"}
+                          aria-pressed={on}
+                          onClick={() =>
+                            setDraft({ ...draft, category: item.slug })
+                          }
+                        >
+                          <span
+                            className="add-cat-dot"
+                            style={{
+                              background: `${item.color}22`,
+                              color: item.color,
+                            }}
+                            aria-hidden="true"
+                          >
+                            <span style={{ background: item.color }} />
+                          </span>
+                          {item.name}
+                          {on ? (
+                            <span className="add-cat-check" aria-hidden="true">
+                              ✓
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                    {!showAllCats && moreCategories.length > 0 ? (
+                      <button
+                        type="button"
+                        className="add-cat add-cat-more"
+                        onClick={() => setShowAllCats(true)}
+                        aria-label="More categories"
+                      >
+                        <span className="add-cat-dot more" aria-hidden="true">
+                          ···
+                        </span>
+                        More
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="add-cats-tools">
+                    {moreCategories.length > 0 ? (
+                      <button
+                        type="button"
+                        className="add-cats-all"
+                        onClick={() => setShowAllCats((open) => !open)}
+                      >
+                        {showAllCats ? "Less" : "All categories"}
+                        <span aria-hidden="true">
+                          {showAllCats ? " ↑" : " ›"}
+                        </span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <label className="add-note">
+                  What it was
+                  <input
+                    value={draft.description}
+                    placeholder={
+                      selectedCategory?.name
+                        ? `optional · ${selectedCategory.name}`
+                        : "optional"
+                    }
+                    onChange={(event) =>
+                      setDraft({ ...draft, description: event.target.value })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="add-confirm-actions">
               <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close"
+                className="btn primary add-submit"
+                type="submit"
                 disabled={saving}
-                onClick={onClose}
               >
-                ×
+                <BusyLabel busy={saving}>Add expense</BusyLabel>
+              </button>
+              <button
+                className="btn add-scan-again"
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDraft(null);
+                  setFixed(false);
+                  setPanel("confirm");
+                  setSplitAnim("");
+                  setShowAllCats(false);
+                  setCamKey((value) => value + 1);
+                  setPhase("scan");
+                }}
+              >
+                Scan again
               </button>
             </div>
-
-            <label className="add-amount">
-              Amount
-              <input
-                value={draft.amount}
-                inputMode="numeric"
-                autoFocus
-                onChange={(event) =>
-                  setDraft({ ...draft, amount: event.target.value })
-                }
-              />
-            </label>
-
-            <div className="add-cats-block">
-              <div className="add-cats-head">
-                <span>Category</span>
-              </div>
-              <div className="add-cats" role="group" aria-label="Category">
-                {visibleCategories.map((item) => {
-                  const on = draft.category === item.slug;
-                  return (
-                    <button
-                      key={item.slug}
-                      type="button"
-                      className={on ? "add-cat on" : "add-cat"}
-                      aria-pressed={on}
-                      onClick={() =>
-                        setDraft({ ...draft, category: item.slug })
-                      }
-                    >
-                      <span
-                        className="add-cat-dot"
-                        style={{
-                          background: `${item.color}22`,
-                          color: item.color,
-                        }}
-                        aria-hidden="true"
-                      >
-                        <span style={{ background: item.color }} />
-                      </span>
-                      {item.name}
-                      {on ? (
-                        <span className="add-cat-check" aria-hidden="true">
-                          ✓
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-                {!showAllCats && moreCategories.length > 0 ? (
-                  <button
-                    type="button"
-                    className="add-cat add-cat-more"
-                    onClick={() => setShowAllCats(true)}
-                    aria-label="More categories"
-                  >
-                    <span className="add-cat-dot more" aria-hidden="true">
-                      ···
-                    </span>
-                    More
-                  </button>
-                ) : null}
-              </div>
-              <div className="add-cats-tools">
-                {moreCategories.length > 0 ? (
-                  <button
-                    type="button"
-                    className="add-cats-all"
-                    onClick={() => setShowAllCats((open) => !open)}
-                  >
-                    {showAllCats ? "Less" : "All categories"}
-                    <span aria-hidden="true">
-                      {showAllCats ? " ↑" : " ›"}
-                    </span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            <label className="add-note">
-              What it was
-              <input
-                value={draft.description}
-                placeholder={
-                  selectedCategory?.name
-                    ? `optional · ${selectedCategory.name}`
-                    : "optional"
-                }
-                onChange={(event) =>
-                  setDraft({ ...draft, description: event.target.value })
-                }
-              />
-            </label>
-
-            {draft.items?.length > 1 && (
-              <ul className="scan-items">
-                {draft.items.map((item, index) => (
-                  <li key={`${item.name}-${index}`}>
-                    <span>{item.name}</span>
-                    <strong>{lek(item.amount)}</strong>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <button
-              className="btn primary add-submit"
-              type="submit"
-              disabled={saving}
-            >
-              <BusyLabel busy={saving}>Add expense</BusyLabel>
-            </button>
-            <button
-              className="btn add-scan-again"
-              type="button"
-              disabled={saving}
-              onClick={() => {
-                setDraft(null);
-                setFixed(false);
-                setPanel("confirm");
-                setSplitAnim("");
-                setShowAllCats(false);
-                setCamKey((value) => value + 1);
-                setPhase("scan");
-              }}
-            >
-              Scan again
-            </button>
           </form>
         )}
       </div>
@@ -626,7 +684,7 @@ export function AddExpenseModal({
           onClose={onClose}
           onSaved={onSaved}
           flash={flash}
-          onAdded={(amount) => setFlash(`Added ${lek(amount)}`)}
+          onAdded={(amount) => setFlash(`Added ${formatUserAmount(amount)}`)}
           onError={onError}
         />
       </div>
@@ -920,7 +978,7 @@ function AddForm({
         <input
           ref={amountRef}
           value={amount}
-          inputMode="numeric"
+          inputMode="decimal"
           placeholder="1 500"
           autoFocus
           onChange={(event) => setAmount(event.target.value)}
@@ -1158,12 +1216,31 @@ function SplitBillPanel({
     (sum, item) => sum + (parseMoney(item.amount) || 0),
     0,
   );
-  const keep = Math.max(0, billAmount - friendsTotal);
+  const keep = Math.max(0, Math.round((billAmount - friendsTotal) * 100) / 100);
+  const overBill =
+    Math.round(friendsTotal * 100) > Math.round(billAmount * 100);
+  const zeroKeep =
+    shares.length > 0 &&
+    Math.round(friendsTotal * 100) === Math.round(billAmount * 100);
 
   function equalShareAmounts(friendCount) {
     const people = Math.max(1, friendCount + 1);
-    const each = Math.floor(billAmount / people);
-    return Array.from({ length: friendCount }, () => String(each || ""));
+    const currency = getDisplayCurrency();
+    if (currency === "ALL") {
+      const each = Math.floor(billAmount / people);
+      return Array.from({ length: friendCount }, () => String(each || ""));
+    }
+    // Split in display currency (cents), leftover stays with you.
+    const totalCents = Math.round(Number(billAmount) * 100);
+    const eachCents = Math.floor(totalCents / people);
+    const each = eachCents / 100;
+    return Array.from({ length: friendCount }, () =>
+      eachCents
+        ? Number.isInteger(each)
+          ? String(each)
+          : each.toFixed(2)
+        : "",
+    );
   }
 
   useEffect(() => {
@@ -1248,7 +1325,7 @@ function SplitBillPanel({
       parsed.push({ toUserId: item.user.id, amount });
     }
     const totalFriends = parsed.reduce((sum, item) => sum + item.amount, 0);
-    if (totalFriends > billAmount) {
+    if (Math.round(totalFriends * 100) > Math.round(billAmount * 100)) {
       onError("The shares together can’t be bigger than the bill.");
       return;
     }
@@ -1269,13 +1346,15 @@ function SplitBillPanel({
     }
   }
 
+  const suffix = currencySuffix();
+
   return (
     <form className="editor add-form split-form" onSubmit={onSend}>
       <div className="add-sheet-head">
         <div className="add-sheet-titles">
           <h2 id="add-expense-title">Split the bill</h2>
           <p className="hint">
-            Bill {lek(billAmount)} · {description}
+            Bill {formatUserAmount(billAmount)} · {description}
           </p>
         </div>
         <button
@@ -1294,7 +1373,9 @@ function SplitBillPanel({
             <div className="split-share-who">
               <strong>You</strong>
             </div>
-            <p className="split-share-keep figure">{lek(keep)}</p>
+            <p className="split-share-keep figure">
+              {formatUserAmount(keep)}
+            </p>
           </li>
           {shares.map((item) => (
             <li key={item.user.id} className="split-share-row">
@@ -1310,14 +1391,15 @@ function SplitBillPanel({
                 </button>
               </div>
               <label>
-                Their share
+                Their share ({suffix})
                 <input
                   value={item.amount}
-                  inputMode="numeric"
+                  inputMode="decimal"
+                  placeholder={getDisplayCurrency() === "ALL" ? "7500" : "8.38"}
                   onChange={(event) =>
                     updateShareAmount(
                       item.user.id,
-                      event.target.value.replace(/[^\d]/g, ""),
+                      event.target.value.replace(/[^\d.,]/g, ""),
                     )
                   }
                 />
@@ -1353,10 +1435,11 @@ function SplitBillPanel({
       )}
       {searching ? <p className="hint">Searching…</p> : null}
 
-      <p className={`hint${friendsTotal > billAmount ? " split-over" : ""}`}>
-        Bill {lek(billAmount)}. You {lek(keep)} · friends {lek(friendsTotal)}.
-        {friendsTotal > billAmount ? " Shares can’t exceed the bill." : ""}
-        {friendsTotal === billAmount && shares.length > 0
+      <p className={`hint${overBill ? " split-over" : ""}`}>
+        Bill {formatUserAmount(billAmount)}. You {formatUserAmount(keep)} ·
+        friends {formatUserAmount(friendsTotal)}.
+        {overBill ? " Shares can’t exceed the bill." : ""}
+        {zeroKeep
           ? " Your share is 0, so nothing will post for you."
           : ""}
       </p>
@@ -1364,7 +1447,7 @@ function SplitBillPanel({
       <button
         className="btn primary add-submit"
         type="submit"
-        disabled={sending || !shares.length || friendsTotal > billAmount}
+        disabled={sending || !shares.length || overBill}
       >
         <BusyLabel busy={sending}>Send</BusyLabel>
       </button>

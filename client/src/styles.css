@@ -1323,13 +1323,99 @@ button {
   color: var(--muted);
 }
 
-.start-form > label > input {
+.start-form > label > input,
+.start-form .currency-income-row input,
+.start-form .currency-income-row select {
   border: 1px solid var(--line);
   background: rgba(251, 247, 239, 0.72);
   border-radius: 999px;
   padding: 12px 16px;
   color: var(--ink);
   font-weight: 500;
+  width: 100%;
+  min-height: 46px;
+  box-sizing: border-box;
+}
+
+.currency-income-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+
+.currency-income-row .currency-pick {
+  flex: 0 0 110px;
+}
+
+.currency-income-row .currency-amount {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.currency-form select {
+  border: 1px solid var(--line);
+  background: #fffdf8;
+  border-radius: 12px;
+  padding: 8px 10px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 96px;
+  width: 100%;
+}
+
+.account-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  margin: 0 0 18px;
+}
+
+.account-split-card {
+  margin: 0;
+  height: 100%;
+}
+
+.currency-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin: 10px 0 8px;
+  min-width: 0;
+}
+
+.currency-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.currency-form .btn,
+.account-split-card .config-account-actions .btn {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  font-size: 12px;
+  min-height: 32px;
+  line-height: 1.2;
+}
+
+.currency-rate-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+@media (min-width: 720px) {
+  .account-split {
+    grid-template-columns: 1fr 1fr;
+    align-items: stretch;
+  }
 }
 
 .start-cat-block {
@@ -1936,6 +2022,7 @@ button {
   width: 100%;
   height: auto;
   display: block;
+  overflow: visible;
   touch-action: pan-y;
   cursor: crosshair;
 }
@@ -1947,7 +2034,8 @@ button {
 }
 
 .balance-chart-y {
-  font-size: 11px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .balance-chart-callout {
@@ -2628,6 +2716,66 @@ button {
   font-size: 12px;
 }
 
+.scan-fx-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.scan-fx-note.converted {
+  background: rgba(30, 107, 69, 0.1);
+  color: #1e6b45;
+}
+
+.scan-fx-note.same {
+  background: rgba(34, 30, 24, 0.06);
+  color: var(--muted);
+}
+
+.add-confirm-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.add-confirm-head .icon-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.add-confirm-meta {
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.add-confirm-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+}
+
+.add-confirm-money,
+.add-confirm-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.add-confirm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.add-confirm-actions .add-submit,
+.add-confirm-actions .add-scan-again {
+  width: 100%;
+}
+
 .scan-items {
   list-style: none;
   margin: 0;
@@ -2691,7 +2839,7 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: 14px;
 }
 
 .settings-danger {
@@ -3202,6 +3350,36 @@ button {
     border-radius: 20px;
     padding: 22px 22px 18px;
     animation: none;
+  }
+
+  .add-sheet:has(.add-confirm-form) {
+    width: min(720px, 100%);
+  }
+
+  .add-confirm-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    gap: 18px 22px;
+    align-items: start;
+  }
+
+  .add-confirm-money,
+  .add-confirm-details {
+    padding: 14px;
+    border-radius: 16px;
+    background: rgba(255, 253, 248, 0.72);
+    border: 1px solid rgba(34, 30, 24, 0.06);
+  }
+
+  .add-confirm-actions {
+    flex-direction: row;
+    gap: 10px;
+  }
+
+  .add-confirm-actions .add-submit,
+  .add-confirm-actions .add-scan-again {
+    flex: 1 1 0;
+    width: auto;
   }
 
   .add-amount input {
