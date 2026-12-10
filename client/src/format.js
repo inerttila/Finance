@@ -96,15 +96,15 @@ export function monthPace(
   const plotUntil = elapsed === 0 ? 0 : elapsed;
   let left = income;
   const points = [];
-  // Opening balance so the chart starts from the pool, not after day 1's spend.
+  // Day 0 = month open (before any day-1 spend), so day 1 can slope instead of a vertical cliff.
   if (plotUntil > 0) {
     points.push({
-      day: 1,
+      day: 0,
       spent: 0,
       moneyIn: 0,
       left,
       open: true,
-      weekend: isWeekend(`${monthKey}-01`),
+      weekend: false,
     });
   }
   for (let day = 1; day <= plotUntil; day += 1) {

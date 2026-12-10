@@ -3079,7 +3079,6 @@ function MonthPulse({
         <BalanceChart
           points={pace.points}
           income={chartOpening}
-          pool={pool}
           length={pace.length}
           month={data.month}
         />
@@ -3115,7 +3114,7 @@ function compactLek(amount) {
   return lek(value);
 }
 
-function BalanceChart({ points, income, pool, length, month }) {
+function BalanceChart({ points, income, length, month }) {
   const [active, setActive] = useState(null);
   if (points.length === 0) {
     return (
@@ -3128,14 +3127,17 @@ function BalanceChart({ points, income, pool, length, month }) {
   const width = 640;
   const height = 220;
   const pad = { l: 52, r: 14, t: 28, b: 28 };
-  const plotPoints = points.filter((point) => !point.open);
   const values = points.map((point) => point.left);
-  const max = Math.max(pool || income, income, ...values, 1);
-  const min = Math.min(0, ...values);
+  const dataMax = Math.max(...values, 1);
+  const dataMin = Math.min(0, ...values);
+  // Zoom to the line — only grow the top if the series actually reaches it.
+  const max = dataMax * 1.06;
+  const min = dataMin < 0 ? dataMin * 1.06 : 0;
   const span = max - min || 1;
-  const days = Math.max(length || plotPoints.length || 1, 1);
+  const days = Math.max(length || 1, 1);
+  // Day 0 = month open; day N = end of that calendar day.
   const xAtDay = (day) =>
-    pad.l + ((Math.max(day, 1) - 1) / Math.max(days - 1, 1)) * (width - pad.l - pad.r);
+    pad.l + (Math.max(day, 0) / days) * (width - pad.l - pad.r);
   const yAt = (value) =>
     pad.t + (1 - (value - min) / span) * (height - pad.t - pad.b);
 
@@ -3155,14 +3157,16 @@ function BalanceChart({ points, income, pool, length, month }) {
   const stroke = last.left < 0 ? "#9c3b2e" : "#1e6b45";
   const fill =
     last.left < 0 ? "rgba(156,59,46,0.12)" : "rgba(30,107,69,0.14)";
-  const guideEnd = yAt(0);
-  const guide = `M${xAtDay(1).toFixed(1)} ${yAt(pool || income).toFixed(1)} L${xAtDay(days).toFixed(1)} ${guideEnd.toFixed(1)}`;
+  const guideStart = series.find((point) => point.open)?.left ?? income;
+  const guide = `M${xAtDay(0).toFixed(1)} ${yAt(guideStart).toFixed(1)} L${xAtDay(days).toFixed(1)} ${yAt(0).toFixed(1)}`;
 
-  const yTicks = [max, max * 0.5, 0].filter(
-    (value, index, list) =>
-      list.findIndex((item) => Math.abs(item - value) < span * 0.02) === index,
-  );
-  if (min < 0) yTicks.push(min);
+  const yTicks = [max, (max + min) / 2, 0]
+    .map((value) => Math.round(value))
+    .filter(
+      (value, index, list) =>
+        list.findIndex((item) => Math.abs(item - value) < span * 0.04) === index,
+    );
+  if (min < -span * 0.04) yTicks.push(Math.round(min));
 
   const dayLabels = [];
   for (let day = 1; day <= days; day += 1) {
@@ -3177,7 +3181,10 @@ function BalanceChart({ points, income, pool, length, month }) {
 
   const eventPoints = series.filter(
     (point) =>
-      !point.open && (point.spent > 0 || point.moneyIn > 0 || point.day === last.day),
+      point.open ||
+      point.spent > 0 ||
+      point.moneyIn > 0 ||
+      point.day === last.day,
   );
 
   const activePoint =
@@ -3229,8 +3236,8 @@ function BalanceChart({ points, income, pool, length, month }) {
           const day = index + 1;
           const iso = `${month}-${String(day).padStart(2, "0")}`;
           if (!isWeekend(iso)) return null;
-          const x = xAtDay(day);
-          const nextX = day < days ? xAtDay(day + 1) : x + 8;
+          const x = xAtDay(day - 1);
+          const nextX = xAtDay(day);
           return (
             <rect
               key={`weekend-${day}`}
@@ -3284,10 +3291,10 @@ function BalanceChart({ points, income, pool, length, month }) {
 
         {eventPoints.map((point) => (
           <circle
-            key={`dot-${point.day}-${point.open ? "o" : "c"}`}
+            key={`dot-${point.open ? "open" : "day"}-${point.day}`}
             cx={point.x}
             cy={point.y}
-            r={point.day === last.day ? 4.2 : 3.2}
+            r={point.day === last.day && !point.open ? 4.2 : 3.2}
             fill={
               point.moneyIn > 0
                 ? "#1e6b45"
@@ -3362,8 +3369,7 @@ function BalanceChart({ points, income, pool, length, month }) {
         {activePoint ? (
           <>
             <strong>
-              Day {activePoint.day}
-              {activePoint.open ? " open" : ""}
+              {activePoint.open ? "Month open" : `Day ${activePoint.day}`}
             </strong>
             <span>Left {lek(activePoint.left)}</span>
             {activePoint.spent > 0 ? (
