@@ -2960,12 +2960,12 @@ button {
 
 .add-expense-top {
   display: none;
-  width: 42px;
-  min-width: 42px;
-  height: 42px;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
   padding: 0;
   border-radius: 50%;
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0;
@@ -3011,15 +3011,28 @@ button {
 .add-sheet-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   position: relative;
   flex-wrap: nowrap;
   min-width: 0;
 }
 
-.add-sheet-head .icon-btn {
-  margin-left: auto;
+.add-sheet-head-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.add-sheet-head .icon-btn {
+  margin-left: 0;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
 }
 
 .add-sheet-titles {
@@ -3028,13 +3041,17 @@ button {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow: hidden;
 }
 
 .add-sheet-head h2 {
   margin: 0;
-  font-size: 22px;
-  flex: 0 0 auto;
+  font-size: 18px;
+  min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .add-flash {
@@ -3048,7 +3065,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   flex-wrap: nowrap;
 }
@@ -3060,7 +3077,7 @@ button {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   padding: 4px 2px;
   white-space: nowrap;
@@ -3088,11 +3105,11 @@ button {
   border: 1px solid var(--line);
   background: #fffdf8;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 650;
   line-height: 1;
-  padding: 5px 10px;
-  min-height: 28px;
+  padding: 4px 8px;
+  min-height: 24px;
   border-radius: 999px;
   white-space: nowrap;
 }
@@ -3113,8 +3130,8 @@ button {
 }
 
 .add-head-meta .add-fixed-pill {
-  padding: 4px 8px;
-  min-height: 26px;
+  padding: 3px 7px;
+  min-height: 22px;
 }
 
 .add-form > label,
@@ -3129,14 +3146,14 @@ button {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--muted);
 }
 
 .add-form .add-amount input {
   font-family: Fraunces, Georgia, serif;
-  font-size: clamp(32px, 8vw, 40px);
+  font-size: clamp(28px, 7vw, 36px);
   font-weight: 640;
   letter-spacing: -0.03em;
   line-height: 1.05;
@@ -3158,8 +3175,9 @@ button {
 }
 
 .add-form .add-note input {
-  min-height: 46px;
-  border-radius: 14px;
+  min-height: 40px;
+  border-radius: 12px;
+  font-size: 13px;
 }
 
 .add-cats-block {
@@ -3173,7 +3191,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 650;
   color: var(--ink);
 }
@@ -3191,14 +3209,14 @@ button {
   border: 0;
   background: transparent;
   color: var(--red);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
   padding: 0;
 }
 
 .add-cats-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .add-cats {
@@ -3215,7 +3233,7 @@ button {
 }
 
 .add-cats-more-label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--muted);
 }
@@ -3278,16 +3296,16 @@ button {
 .add-cat {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   border: 1px solid var(--line);
   background: #fffdf8;
   border-radius: 999px;
-  padding: 4px 9px 4px 5px;
-  font-size: 12px;
+  padding: 3px 8px 3px 4px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--ink);
   line-height: 1.1;
-  min-height: 30px;
+  min-height: 26px;
 }
 
 .add-cat-dot {
@@ -3337,11 +3355,26 @@ button {
 .add-submit,
 .add-scan-again {
   width: 100%;
-  min-height: 40px;
-  padding: 8px 14px;
-  font-size: 13px;
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 12px;
   border-radius: 999px;
   margin-top: 2px;
+}
+
+.add-sheet .hint {
+  font-size: 12px;
+}
+
+.add-sheet .btn {
+  font-size: 12px;
+  min-height: 36px;
+  padding: 7px 12px;
+}
+
+.split-form .split-share-who,
+.split-form .split-share-keep {
+  font-size: 12px;
 }
 
 @keyframes add-sheet-up {

@@ -293,15 +293,17 @@ export function ScanInvoiceModal({
               <div className="add-sheet-titles">
                 <h2 id="scan-invoice-title">Scan fiscal QR</h2>
               </div>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close"
-                disabled={loading || saving}
-                onClick={onClose}
-              >
-                ×
-              </button>
+              <div className="add-sheet-head-end">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Close"
+                  disabled={loading || saving}
+                  onClick={onClose}
+                >
+                  ×
+                </button>
+              </div>
             </div>
             <div className="scan-body">
               {camError || !camReady ? (
@@ -400,58 +402,60 @@ export function ScanInvoiceModal({
           >
             <div className="add-sheet-head">
               <h2 id="scan-invoice-title">Confirm expense</h2>
-              <div className="add-head-meta">
-                <button
-                  type="button"
-                  className="add-date-btn"
-                  onClick={openDatePicker}
-                  aria-label={`Date ${formatAddDate(draft.spentOn)}. Change date`}
-                >
-                  {formatAddDate(draft.spentOn)}
-                </button>
-                <button
-                  type="button"
-                  className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
-                  aria-pressed={fixed}
-                  onClick={() => setFixed((value) => !value)}
-                >
-                  Fixed
-                </button>
-                {billAmount ? (
+              <div className="add-sheet-head-end">
+                <div className="add-head-meta">
                   <button
                     type="button"
-                    className="add-fixed-pill add-share-pill"
-                    onClick={() => {
-                      setSplitAnim("to-split");
-                      window.setTimeout(() => setPanel("split"), 220);
-                    }}
+                    className="add-date-btn"
+                    onClick={openDatePicker}
+                    aria-label={`Date ${formatAddDate(draft.spentOn)}. Change date`}
                   >
-                    Share
+                    {formatAddDate(draft.spentOn)}
                   </button>
-                ) : null}
+                  <button
+                    type="button"
+                    className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
+                    aria-pressed={fixed}
+                    onClick={() => setFixed((value) => !value)}
+                  >
+                    Fixed
+                  </button>
+                  {billAmount ? (
+                    <button
+                      type="button"
+                      className="add-fixed-pill add-share-pill"
+                      onClick={() => {
+                        setSplitAnim("to-split");
+                        window.setTimeout(() => setPanel("split"), 220);
+                      }}
+                    >
+                      Share
+                    </button>
+                  ) : null}
+                  <input
+                    ref={dateRef}
+                    className="add-date-input"
+                    type="date"
+                    min={bounds.min}
+                    max={bounds.max}
+                    value={draft.spentOn}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    onChange={(event) =>
+                      setDraft({ ...draft, spentOn: event.target.value })
+                    }
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Close"
+                  disabled={saving}
+                  onClick={onClose}
+                >
+                  ×
+                </button>
               </div>
-              <input
-                ref={dateRef}
-                className="add-date-input"
-                type="date"
-                min={bounds.min}
-                max={bounds.max}
-                value={draft.spentOn}
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(event) =>
-                  setDraft({ ...draft, spentOn: event.target.value })
-                }
-              />
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close"
-                disabled={saving}
-                onClick={onClose}
-              >
-                ×
-              </button>
             </div>
             {draft.seller ? (
               <p className="hint add-scan-seller">From {draft.seller}</p>
@@ -904,55 +908,57 @@ function AddForm({
     >
       <div className="add-sheet-head">
         <h2 id="add-expense-title">Add expense</h2>
-        <div className="add-head-meta">
-          <button
-            type="button"
-            className="add-date-btn"
-            onClick={openDatePicker}
-            aria-label={`Date ${formatAddDate(spentOn)}. Change date`}
-          >
-            {formatAddDate(spentOn)}
-          </button>
-          <button
-            type="button"
-            className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
-            aria-pressed={fixed}
-            onClick={() => setFixed((value) => !value)}
-          >
-            Fixed
-          </button>
-          {parseMoney(amount) ? (
+        <div className="add-sheet-head-end">
+          <div className="add-head-meta">
             <button
               type="button"
-              className="add-fixed-pill add-share-pill"
-              onClick={() => {
-                setSplitAnim("to-split");
-                window.setTimeout(() => setPanel("split"), 220);
-              }}
+              className="add-date-btn"
+              onClick={openDatePicker}
+              aria-label={`Date ${formatAddDate(spentOn)}. Change date`}
             >
-              Share
+              {formatAddDate(spentOn)}
             </button>
-          ) : null}
+            <button
+              type="button"
+              className={fixed ? "add-fixed-pill on" : "add-fixed-pill"}
+              aria-pressed={fixed}
+              onClick={() => setFixed((value) => !value)}
+            >
+              Fixed
+            </button>
+            {parseMoney(amount) ? (
+              <button
+                type="button"
+                className="add-fixed-pill add-share-pill"
+                onClick={() => {
+                  setSplitAnim("to-split");
+                  window.setTimeout(() => setPanel("split"), 220);
+                }}
+              >
+                Share
+              </button>
+            ) : null}
+            <input
+              ref={dateRef}
+              className="add-date-input"
+              type="date"
+              min={bounds.min}
+              max={bounds.max}
+              value={spentOn}
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(event) => setSpentOn(event.target.value)}
+            />
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            ×
+          </button>
         </div>
-        <input
-          ref={dateRef}
-          className="add-date-input"
-          type="date"
-          min={bounds.min}
-          max={bounds.max}
-          value={spentOn}
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(event) => setSpentOn(event.target.value)}
-        />
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close"
-          onClick={onClose}
-        >
-          ×
-        </button>
       </div>
       {flash ? <p className="add-flash">{flash}</p> : null}
 
@@ -1340,14 +1346,16 @@ function SplitBillPanel({
             Bill {formatUserAmount(billAmount)} · {description}
           </p>
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Back"
-          onClick={onBack}
-        >
-          ←
-        </button>
+        <div className="add-sheet-head-end">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Back"
+            onClick={onBack}
+          >
+            ←
+          </button>
+        </div>
       </div>
 
       {shares.length > 0 && (

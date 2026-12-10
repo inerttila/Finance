@@ -194,6 +194,12 @@ const SAVINGS_CATEGORY = {
   color: "#221e18",
 };
 
+const MONEY_IN_CATEGORY = {
+  slug: "__money-in",
+  name: "Added money",
+  color: "#1e6b45",
+};
+
 function normalizeSiteEntry(entry, month) {
   return {
     id: entry.id,
@@ -1936,9 +1942,11 @@ function SearchPanel({
 
     function collectLocal(txs = []) {
       const local = [];
+      const savingsMatch = !category || category === SAVINGS_CATEGORY.slug;
+      const moneyInMatch = !category || category === MONEY_IN_CATEGORY.slug;
+
       if (needle) {
         const lower = needle.toLowerCase();
-        const savingsMatch = !category || category === SAVINGS_CATEGORY.slug;
         if (savingsMatch) {
           for (const entry of savingsEntries) {
             if (!inMonth(entry.date) || !inDay(entry.date)) continue;
@@ -1956,7 +1964,7 @@ function SearchPanel({
             }
           }
         }
-        if (!category) {
+        if (moneyInMatch) {
           for (const entry of siteEntries) {
             if (!inMonth(entry.date) || !inDay(entry.date)) continue;
             if (
@@ -1979,12 +1987,12 @@ function SearchPanel({
         }
       } else if (
         category === SAVINGS_CATEGORY.slug ||
+        category === MONEY_IN_CATEGORY.slug ||
         (!category && (monthFilter || dayFilter))
       ) {
-        if (!category || category === SAVINGS_CATEGORY.slug) {
+        if (savingsMatch) {
           for (const entry of savingsEntries) {
             if (!inMonth(entry.date) || !inDay(entry.date)) continue;
-            if (category && category !== SAVINGS_CATEGORY.slug) continue;
             local.push({
               kind: entry.direction === "out" ? "savings-out" : "savings-in",
               id: `savings:${entry.id}`,
@@ -1996,7 +2004,7 @@ function SearchPanel({
             });
           }
         }
-        if (!category) {
+        if (moneyInMatch) {
           for (const entry of siteEntries) {
             if (!inMonth(entry.date) || !inDay(entry.date)) continue;
             local.push({
@@ -2018,15 +2026,17 @@ function SearchPanel({
       });
     }
 
-    if (category === SAVINGS_CATEGORY.slug && !needle) {
+    if (
+      category === SAVINGS_CATEGORY.slug ||
+      category === MONEY_IN_CATEGORY.slug
+    ) {
       setResults(collectLocal());
       setLoading(false);
       return undefined;
     }
 
     setLoading(true);
-    const apiCategory =
-      category && category !== SAVINGS_CATEGORY.slug ? category : "";
+    const apiCategory = category || "";
     searchTransactions({
       q: needle,
       category: apiCategory,
@@ -2085,6 +2095,13 @@ function SearchPanel({
       name: item.name,
       color: item.color,
     }));
+    if ((siteEntries || []).length > 0) {
+      list.push({
+        slug: MONEY_IN_CATEGORY.slug,
+        name: MONEY_IN_CATEGORY.name,
+        color: MONEY_IN_CATEGORY.color,
+      });
+    }
     const savingsTotal = Math.max(0, savingsBalance(savingsEntries));
     if (savingsTotal > 0) {
       list.push({
@@ -2094,7 +2111,7 @@ function SearchPanel({
       });
     }
     return list;
-  }, [categories, savingsEntries]);
+  }, [categories, savingsEntries, siteEntries]);
 
   const active = Boolean(needle || category || monthFilter || dayFilter);
   const pendingQuery = draft.trim() !== needle;
