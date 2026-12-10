@@ -1176,7 +1176,12 @@ export default function App() {
     <div className="page page-app">
       <header className={data?.closed ? "top top-past" : "top"}>
         <div className="top-left">
-          {currentUser && <UserBadge user={currentUser} />}
+          {currentUser && (
+            <UserBadge
+              user={currentUser}
+              profileImageUrl={authUser?.profileImageUrl || null}
+            />
+          )}
           <div className="brand">
             <img
               className="brand-mark"
@@ -2117,7 +2122,6 @@ function SearchPanel({
           type="search"
           value={draft}
           placeholder="Amount or name…"
-          autoFocus
           aria-busy={searching}
           onChange={(event) => setDraft(event.target.value)}
         />
@@ -2962,20 +2966,35 @@ function StartPage({ mode, defaultName = "", onCreated, onCancel, onSignOut }) {
   );
 }
 
-function UserBadge({ user }) {
+function UserBadge({ user, profileImageUrl = null }) {
   const color = avatarColor(user.id);
+  const [imageBroken, setImageBroken] = useState(false);
   const firstName =
     String(user.name || "")
       .trim()
       .split(/\s+/)[0] || "";
   const shortName =
     firstName.length > 8 ? `${firstName.slice(0, 8)}…` : firstName;
+  const showPhoto = Boolean(profileImageUrl) && !imageBroken;
+
+  useEffect(() => {
+    setImageBroken(false);
+  }, [profileImageUrl]);
 
   return (
     <div className="user-badge" aria-label={user.name}>
-      <span className="avatar" style={{ background: color }}>
-        {user.initial}
-      </span>
+      {showPhoto ? (
+        <img
+          className="avatar avatar-photo"
+          src={profileImageUrl}
+          alt=""
+          onError={() => setImageBroken(true)}
+        />
+      ) : (
+        <span className="avatar" style={{ background: color }}>
+          {user.initial}
+        </span>
+      )}
       {shortName ? (
         <small className="user-badge-name" title={user.name}>
           {shortName}

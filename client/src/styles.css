@@ -877,6 +877,12 @@ button {
   user-select: none;
 }
 
+.avatar-photo {
+  display: block;
+  object-fit: cover;
+  background: #e8e0d4;
+}
+
 .avatar.sm {
   width: 28px;
   height: 28px;
@@ -2973,16 +2979,18 @@ button {
 }
 
 .add-back {
-  align-items: end;
-  padding: 0;
+  place-items: center;
+  align-items: center;
+  justify-items: center;
+  padding: 16px;
 }
 
 .modal.add-sheet {
   width: min(420px, 100%);
   height: fit-content;
   max-height: min(92vh, 640px);
-  border-radius: 20px 20px 0 0;
-  padding: 18px 18px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: 20px;
+  padding: 18px;
   animation: add-sheet-up 180ms ease-out;
   overflow-x: hidden;
   overflow-y: auto;
@@ -2995,6 +3003,7 @@ button {
   padding: 0;
   margin: 0;
   flex-direction: column;
+  flex-wrap: nowrap;
   align-items: stretch;
   gap: 14px;
 }
@@ -3002,13 +3011,15 @@ button {
 .add-sheet-head {
   display: flex;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px;
   position: relative;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .add-sheet-head .icon-btn {
   margin-left: auto;
+  flex: 0 0 auto;
 }
 
 .add-sheet-titles {
@@ -3022,6 +3033,8 @@ button {
 .add-sheet-head h2 {
   margin: 0;
   font-size: 22px;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .add-flash {
@@ -3035,8 +3048,9 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: none;
+  flex: 1 1 auto;
   min-width: 0;
+  flex-wrap: nowrap;
 }
 
 .add-date-btn {
@@ -3056,8 +3070,7 @@ button {
   color: var(--ink);
 }
 
-.add-date-ico,
-.add-date-edit {
+.add-date-ico {
   font-size: 11px;
   opacity: 0.75;
 }
@@ -3126,13 +3139,16 @@ button {
   font-size: clamp(32px, 8vw, 40px);
   font-weight: 640;
   letter-spacing: -0.03em;
+  line-height: 1.05;
   color: var(--ink);
   background: transparent;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   padding: 0;
+  margin: 0;
   min-height: 0;
+  height: 1.15em;
   outline: none;
 }
 
